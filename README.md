@@ -33,3 +33,11 @@ target_link_libraries(app PRIVATE Quirewise::PdfView)
 
 M0 骨架：句柄、page_info、加密三态、错误与预算字段。显示列表、blob/字体描述、
 outline/link、字符 quad/line_id 在后续里程碑加入。
+
+## 线程与预算契约（R8 / R9）
+
+- 打开后的解析结果不可变；**句柄本身非线程安全**，推荐“每线程一个句柄”；
+- 快照（QwPdfViewPageText/PageImages/PageFonts）由调用方拥有，创建后
+  可跨线程只读，释放时把占用归还给句柄预算；
+- QwLimits 在打开时固定：max_bytes 限制输入字节数，max_memory 限制
+  句柄上未归还的快照总字节数，超限返回 QW_STATUS_ERR_RESOURCE_LIMIT。

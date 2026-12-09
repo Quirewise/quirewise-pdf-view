@@ -24,6 +24,7 @@ struct QwPdfViewDoc {
     QwError error;
     QwLimits limits;
     int repair_level;
+    size_t allocated; /* bytes outstanding in caller-owned snapshots */
 };
 
 static QwStatus qw_pdf_view_parse(QwPdfViewDoc *doc, const char *password) {
@@ -60,6 +61,25 @@ static void qw_pdf_view_destroy(QwPdfViewDoc *doc) {
     free(doc);
 }
 
+static int qw_pdf_view_budget_ok(const QwPdfViewDoc *doc, size_t extra) {
+    uint64_t limit = doc->limits.max_memory;
+    if (limit == 0u) {
+        return 1;
+    }
+    return (uint64_t)doc->allocated + (uint64_t)extra <= limit;
+}
+
+static void qw_pdf_view_budget_charge(QwPdfViewDoc *doc, size_t bytes) {
+    doc->allocated += bytes;
+}
+
+static void qw_pdf_view_budget_release(QwPdfViewDoc *doc, size_t bytes) {
+    if (doc == NULL) {
+        return;
+    }
+    doc->allocated = bytes >= doc->allocated ? 0u : doc->allocated - bytes;
+}
+
 static void qw_pdf_view_record_error(QwPdfViewDoc *doc, QwStatus status,
                                      const char *code, const char *message,
                                      QwError *error) {
@@ -77,6 +97,10 @@ static QwStatus qw_pdf_view_open_owned(uint8_t *bytes, size_t size,
 
     if (bytes == NULL || size == 0u || out_doc == NULL) {
         return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (options != NULL && options->limits.max_bytes != 0u &&
+        (uint64_t)size > options->limits.max_bytes) {
+        return QW_STATUS_ERR_RESOURCE_LIMIT;
     }
     *out_doc = NULL;
     doc = (QwPdfViewDoc *)calloc(1u, sizeof(*doc));
@@ -356,7 +380,7 @@ static void qw_pdf_view_free_runs(QwPdfViewRun *runs, size_t count) {
     free(runs);
 }
 
-QwStatus qw_pdf_view_page_text(const QwPdfViewDoc *doc, size_t index,
+QwStatus qw_pdf_view_page_text(QwPdfViewDoc *doc, size_t index,
                                QwPdfViewPageText *out_text) {
     const QwPdfPage *page;
     QwPdfPageText page_text;
@@ -382,7 +406,23 @@ QwStatus qw_pdf_view_page_text(const QwPdfViewDoc *doc, size_t index,
     memset(&page_text, 0, sizeof(page_text));
     status = qw_pdf_extract_text(doc->document, page, arena, &page_text, NULL);
     if (status == QW_STATUS_OK && page_text.run_count > 0u) {
-        QwPdfViewRun *runs =
+        size_t estimate = page_text.run_count * sizeof(QwPdfViewRun);
+        size_t estimate_index;
+        QwPdfViewRun *runs;
+
+        for (estimate_index = 0u; estimate_index < page_text.run_count;
+             ++estimate_index) {
+            const QwPdfTextRun *source = &page_text.runs[estimate_index];
+            if (source->text != NULL) estimate += strlen(source->text) + 1u;
+            if (source->font_name != NULL) estimate += strlen(source->font_name) + 1u;
+            if (source->image_media_type != NULL)
+                estimate += strlen(source->image_media_type) + 1u;
+        }
+        if (!qw_pdf_view_budget_ok(doc, estimate)) {
+            qw_arena_destroy(arena);
+            return QW_STATUS_ERR_RESOURCE_LIMIT;
+        }
+        runs =
             (QwPdfViewRun *)calloc(page_text.run_count, sizeof(QwPdfViewRun));
         size_t i;
         double line_y0 = 0.0;
@@ -454,6 +494,9 @@ QwStatus qw_pdf_view_page_text(const QwPdfViewDoc *doc, size_t index,
         }
         out_text->runs = runs;
         out_text->run_count = page_text.run_count;
+        out_text->reserved = estimate;
+        out_text->owner = doc;
+        qw_pdf_view_budget_charge(doc, estimate);
     }
     qw_arena_destroy(arena);
     return status;
@@ -464,6 +507,7 @@ void qw_pdf_view_page_text_free(QwPdfViewPageText *text) {
         return;
     }
     qw_pdf_view_free_runs(text->runs, text->run_count);
+    qw_pdf_view_budget_release(text->owner, text->reserved);
     memset(text, 0, sizeof(*text));
 }
 
@@ -537,7 +581,7 @@ static void qw_pdf_view_images_free_items(QwPdfViewImage *items,
     free(items);
 }
 
-QwStatus qw_pdf_view_page_images(const QwPdfViewDoc *doc, size_t index,
+QwStatus qw_pdf_view_page_images(QwPdfViewDoc *doc, size_t index,
                                  QwPdfViewPageImages *out_images) {
     const QwPdfPage *page;
     QwPdfObj *resources;
@@ -545,6 +589,7 @@ QwStatus qw_pdf_view_page_images(const QwPdfViewDoc *doc, size_t index,
     QwPdfViewImage *items = NULL;
     size_t capacity = 0u;
     size_t count = 0u;
+    size_t charged = 0u;
     size_t i;
 
     if (doc == NULL || out_images == NULL || doc->document == NULL) {
@@ -655,6 +700,19 @@ QwStatus qw_pdf_view_page_images(const QwPdfViewDoc *doc, size_t index,
             items = grown;
             capacity = next;
         }
+        {
+            size_t item_cost = payload_size + sizeof(QwPdfViewImage);
+            const char *media = codec != NULL ? codec
+                                              : "application/octet-stream";
+            if (entry->key != NULL) item_cost += strlen(entry->key) + 1u;
+            item_cost += strlen(media) + 1u;
+            if (!qw_pdf_view_budget_ok(doc, charged + item_cost)) {
+                qw_buffer_free(&buffer);
+                qw_pdf_view_images_free_items(items, count);
+                return QW_STATUS_ERR_RESOURCE_LIMIT;
+            }
+            charged += item_cost;
+        }
         copy = (uint8_t *)malloc(payload_size);
         if (copy == NULL) {
             qw_buffer_free(&buffer);
@@ -713,6 +771,9 @@ QwStatus qw_pdf_view_page_images(const QwPdfViewDoc *doc, size_t index,
     }
     out_images->items = items;
     out_images->count = count;
+    out_images->reserved = charged;
+    out_images->owner = doc;
+    qw_pdf_view_budget_charge(doc, charged);
     return QW_STATUS_OK;
 }
 
@@ -721,7 +782,218 @@ void qw_pdf_view_page_images_free(QwPdfViewPageImages *images) {
         return;
     }
     qw_pdf_view_images_free_items(images->items, images->count);
+    qw_pdf_view_budget_release(images->owner, images->reserved);
     memset(images, 0, sizeof(*images));
+}
+
+static void qw_pdf_view_fonts_free_items(QwPdfViewFont *items, size_t count) {
+    size_t i;
+
+    if (items == NULL) {
+        return;
+    }
+    for (i = 0u; i < count; ++i) {
+        free((void *)items[i].name);
+        free((void *)items[i].subtype);
+    }
+    free(items);
+}
+
+static int qw_pdf_view_font_glyph_count(QwPdfDocument *document,
+                                        QwPdfObj *font) {
+    QwPdfObj *descendants =
+        qw_pdf_resolve(document, qw_pdf_dict_get(document, font,
+                                                 "DescendantFonts"));
+    if (descendants != NULL && descendants->kind == QW_PDF_ARRAY &&
+        descendants->value.array.count > 0u) {
+        QwPdfObj *descendant =
+            qw_pdf_resolve(document, qw_pdf_array_get(document, descendants, 0u));
+        QwPdfObj *widths =
+            qw_pdf_resolve(document, qw_pdf_dict_get(document, descendant,
+                                                     "W"));
+        long long total = 0;
+        size_t i;
+        if (widths != NULL && widths->kind == QW_PDF_ARRAY) {
+            for (i = 0u; i < widths->value.array.count; ++i) {
+                QwPdfObj *entry = qw_pdf_resolve(
+                    document, qw_pdf_array_get(document, widths, i));
+                if (entry == NULL) {
+                    continue;
+                }
+                if (entry->kind == QW_PDF_ARRAY) {
+                    total += (long long)entry->value.array.count;
+                } else if (entry->kind == QW_PDF_INT && i + 1u < widths->value.array.count) {
+                    QwPdfObj *next = qw_pdf_resolve(
+                        document, qw_pdf_array_get(document, widths, i + 1u));
+                    if (next != NULL && next->kind == QW_PDF_INT) {
+                        long long first = entry->value.integer;
+                        long long last = next->value.integer;
+                        if (last >= first) {
+                            total += last - first + 1;
+                        }
+                        ++i;
+                    }
+                }
+            }
+        }
+        if (total > 0) {
+            return total > 65536 ? 65536 : (int)total;
+        }
+        return 0;
+    }
+    {
+        long long first = qw_pdf_obj_int(
+            document, qw_pdf_dict_get(document, font, "FirstChar"), -1);
+        long long last = qw_pdf_obj_int(
+            document, qw_pdf_dict_get(document, font, "LastChar"), -1);
+        if (first >= 0 && last >= first) {
+            return (int)(last - first + 1);
+        }
+    }
+    return 0;
+}
+
+QwStatus qw_pdf_view_page_fonts(QwPdfViewDoc *doc, size_t index,
+                                QwPdfViewPageFonts *out_fonts) {
+    const QwPdfPage *page;
+    QwPdfObj *resources;
+    QwPdfObj *fonts;
+    QwPdfViewFont *items = NULL;
+    size_t count = 0u;
+    size_t charged = 0u;
+    size_t i;
+
+    if (doc == NULL || out_fonts == NULL || doc->document == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    page = qw_pdf_page(doc->document, index);
+    if (page == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    memset(out_fonts, 0, sizeof(*out_fonts));
+    out_fonts->struct_size = sizeof(*out_fonts);
+    resources = qw_pdf_resolve(doc->document, page->resources);
+    if (resources == NULL || resources->kind != QW_PDF_DICT) {
+        return QW_STATUS_OK;
+    }
+    fonts = qw_pdf_resolve(doc->document,
+                           qw_pdf_dict_get(doc->document, resources, "Font"));
+    if (fonts == NULL || fonts->kind != QW_PDF_DICT) {
+        return QW_STATUS_OK;
+    }
+    if (fonts->value.dict.count > 0u) {
+        items = (QwPdfViewFont *)calloc(fonts->value.dict.count,
+                                        sizeof(QwPdfViewFont));
+        if (items == NULL) {
+            return QW_STATUS_ERR_OUT_OF_MEMORY;
+        }
+    }
+    for (i = 0u; i < fonts->value.dict.count; ++i) {
+        QwPdfDictEntry *entry = &fonts->value.dict.entries[i];
+        QwPdfObj *font = qw_pdf_resolve(doc->document, entry->value);
+        QwPdfObj *subtype_object;
+        QwPdfObj *descriptor;
+        const char *base_name;
+        const char *subtype_name;
+        QwPdfViewFont *info;
+        int embedded = 0;
+        double ascent = 0.0;
+        double descent = 0.0;
+        size_t item_cost = sizeof(QwPdfViewFont);
+
+        if (font == NULL || font->kind != QW_PDF_DICT) {
+            continue;
+        }
+        base_name = qw_pdf_obj_name(
+            doc->document, qw_pdf_dict_get(doc->document, font, "BaseFont"));
+        subtype_object = qw_pdf_dict_get(doc->document, font, "Subtype");
+        subtype_name = qw_pdf_obj_name(doc->document, subtype_object);
+        descriptor = qw_pdf_resolve(
+            doc->document, qw_pdf_dict_get(doc->document, font,
+                                           "FontDescriptor"));
+        if (descriptor != NULL && descriptor->kind == QW_PDF_DICT) {
+            embedded = qw_pdf_dict_get(doc->document, descriptor,
+                                       "FontFile") != NULL ||
+                       qw_pdf_dict_get(doc->document, descriptor,
+                                       "FontFile2") != NULL ||
+                       qw_pdf_dict_get(doc->document, descriptor,
+                                       "FontFile3") != NULL;
+            ascent = qw_pdf_obj_number(
+                         doc->document,
+                         qw_pdf_dict_get(doc->document, descriptor, "Ascent"),
+                         0.0) /
+                     1000.0;
+            descent = qw_pdf_obj_number(
+                          doc->document,
+                          qw_pdf_dict_get(doc->document, descriptor,
+                                          "Descent"),
+                          0.0) /
+                      1000.0;
+        }
+        if (base_name != NULL) item_cost += strlen(base_name) + 1u;
+        if (subtype_name != NULL) item_cost += strlen(subtype_name) + 1u;
+        if (!qw_pdf_view_budget_ok(doc, charged + item_cost)) {
+            qw_pdf_view_fonts_free_items(items, count);
+            return QW_STATUS_ERR_RESOURCE_LIMIT;
+        }
+        info = &items[count];
+        info->name = qw_pdf_view_strdup(base_name);
+        info->subtype = qw_pdf_view_strdup(subtype_name);
+        info->embedded = embedded;
+        info->glyph_count = qw_pdf_view_font_glyph_count(doc->document, font);
+        info->ascent = ascent;
+        info->descent = descent;
+        if (descriptor != NULL && descriptor->kind == QW_PDF_DICT) {
+            QwPdfObj *bbox =
+                qw_pdf_resolve(doc->document, qw_pdf_dict_get(
+                                                   doc->document, descriptor,
+                                                   "FontBBox"));
+            if (bbox != NULL && bbox->kind == QW_PDF_ARRAY &&
+                bbox->value.array.count == 4u) {
+                info->bbox.x0 =
+                    qw_pdf_obj_number(doc->document,
+                                      qw_pdf_array_get(doc->document, bbox, 0u),
+                                      0.0);
+                info->bbox.y0 =
+                    qw_pdf_obj_number(doc->document,
+                                      qw_pdf_array_get(doc->document, bbox, 1u),
+                                      0.0);
+                info->bbox.x1 =
+                    qw_pdf_obj_number(doc->document,
+                                      qw_pdf_array_get(doc->document, bbox, 2u),
+                                      0.0);
+                info->bbox.y1 =
+                    qw_pdf_obj_number(doc->document,
+                                      qw_pdf_array_get(doc->document, bbox, 3u),
+                                      0.0);
+            }
+        }
+        if ((base_name != NULL && info->name == NULL) ||
+            (subtype_name != NULL && info->subtype == NULL)) {
+            qw_pdf_view_fonts_free_items(items, count);
+            return QW_STATUS_ERR_OUT_OF_MEMORY;
+        }
+        charged += item_cost;
+        ++count;
+    }
+    out_fonts->items = items;
+    out_fonts->count = count;
+    out_fonts->reserved = charged;
+    out_fonts->owner = doc;
+    qw_pdf_view_budget_charge(doc, charged);
+    return QW_STATUS_OK;
+}
+
+void qw_pdf_view_page_fonts_free(QwPdfViewPageFonts *fonts) {
+    if (fonts == NULL) {
+        return;
+    }
+    qw_pdf_view_fonts_free_items(fonts->items, fonts->count);
+    qw_pdf_view_budget_release(fonts->owner, fonts->reserved);
+    memset(fonts, 0, sizeof(*fonts));
 }
 
 QwPdfViewAction qw_pdf_view_status_action(QwStatus status) {

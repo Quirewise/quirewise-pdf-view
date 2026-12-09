@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 1u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 2u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -85,6 +85,9 @@ typedef struct QwPdfViewPageText {
     size_t struct_size;       /* sizeof(QwPdfViewPageText) */
     QwPdfViewRun *runs;       /* malloc-owned */
     size_t run_count;
+    /* internal bookkeeping: bytes charged to the owning handle budget */
+    size_t reserved;
+    QwPdfViewDoc *owner;
 } QwPdfViewPageText;
 
 /* One image XObject on a page. */
@@ -106,7 +109,30 @@ typedef struct QwPdfViewPageImages {
     size_t struct_size;        /* sizeof(QwPdfViewPageImages) */
     QwPdfViewImage *items;     /* malloc-owned */
     size_t count;
+    /* internal bookkeeping: bytes charged to the owning handle budget */
+    size_t reserved;
+    QwPdfViewDoc *owner;
 } QwPdfViewPageImages;
+
+/* One font resource of a page (R4). */
+typedef struct QwPdfViewFont {
+    const char *name;          /* /BaseFont, may be NULL */
+    const char *subtype;       /* /Subtype: Type0, TrueType, Type1, Type3 ... */
+    int embedded;              /* a FontFile/FontFile2/FontFile3 is present */
+    int glyph_count;           /* best effort: /W entries or simple char range */
+    QwPdfViewBox bbox;         /* /FontBBox, zeroes when absent */
+    double ascent;             /* /Ascent in em units (value / 1000) */
+    double descent;            /* /Descent in em units */
+} QwPdfViewFont;
+
+typedef struct QwPdfViewPageFonts {
+    size_t struct_size;        /* sizeof(QwPdfViewPageFonts) */
+    QwPdfViewFont *items;      /* malloc-owned */
+    size_t count;
+    /* internal bookkeeping: bytes charged to the owning handle budget */
+    size_t reserved;
+    QwPdfViewDoc *owner;
+} QwPdfViewPageFonts;
 
 /* What an embedder should do about a failure (R12 mapping). */
 typedef enum QwPdfViewAction {
@@ -176,7 +202,7 @@ QW_API QwStatus qw_pdf_view_page_info(const QwPdfViewDoc *doc, size_t index,
  * The snapshot owns its strings and array: release it with
  * qw_pdf_view_page_text_free(). Returns QW_STATUS_ERR_SECURITY while locked.
  */
-QW_API QwStatus qw_pdf_view_page_text(const QwPdfViewDoc *doc, size_t index,
+QW_API QwStatus qw_pdf_view_page_text(QwPdfViewDoc *doc, size_t index,
                                       QwPdfViewPageText *out_text);
 
 /* Releases a snapshot. Resets the struct; NULL is accepted. */
@@ -192,11 +218,23 @@ QW_API void qw_pdf_view_page_text_free(QwPdfViewPageText *text);
  * The snapshot owns its strings and buffers: release it with
  * qw_pdf_view_page_images_free(). Returns QW_STATUS_ERR_SECURITY while locked.
  */
-QW_API QwStatus qw_pdf_view_page_images(const QwPdfViewDoc *doc, size_t index,
+QW_API QwStatus qw_pdf_view_page_images(QwPdfViewDoc *doc, size_t index,
                                         QwPdfViewPageImages *out_images);
 
 /* Releases an image snapshot. Resets the struct; NULL is accepted. */
 QW_API void qw_pdf_view_page_images_free(QwPdfViewPageImages *images);
+
+/*
+ * Enumerates the font resources of page index (R4): /BaseFont, /Subtype,
+ * embedded-file flags, a best-effort glyph count, /FontBBox and
+ * Ascent/Descent in em units. Release with qw_pdf_view_page_fonts_free().
+ * Returns QW_STATUS_ERR_SECURITY while locked.
+ */
+QW_API QwStatus qw_pdf_view_page_fonts(QwPdfViewDoc *doc, size_t index,
+                                       QwPdfViewPageFonts *out_fonts);
+
+/* Releases a font snapshot. Resets the struct; NULL is accepted. */
+QW_API void qw_pdf_view_page_fonts_free(QwPdfViewPageFonts *fonts);
 
 /* Maps a status to the action an embedder should take (R12). */
 QW_API QwPdfViewAction qw_pdf_view_status_action(QwStatus status);

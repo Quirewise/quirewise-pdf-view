@@ -335,12 +335,110 @@ static void test_image_blobs(void) {
     (void)saw_jpeg;
 }
 
+
+static void test_fonts(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("cff-text.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewPageFonts fonts;
+    size_t i;
+    int named = 0;
+
+    check(bytes != NULL, "font fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "font document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    memset(&fonts, 0, sizeof(fonts));
+    check(qw_pdf_view_page_fonts(doc, 0u, &fonts) == QW_STATUS_OK,
+          "page fonts enumerate");
+    check(fonts.count > 0u, "page has fonts");
+    for (i = 0u; i < fonts.count; ++i) {
+        const QwPdfViewFont *font = &fonts.items[i];
+        check(font->subtype != NULL, "font subtype present");
+        check(font->bbox.x1 >= font->bbox.x0 && font->bbox.y1 >= font->bbox.y0,
+              "font bbox is ordered");
+        if (font->name != NULL) {
+            ++named;
+        }
+    }
+    check(named > 0, "at least one font is named");
+    qw_pdf_view_page_fonts_free(&fonts);
+    check(fonts.items == NULL && fonts.count == 0u, "font free clears");
+    qw_pdf_view_page_fonts_free(NULL);
+    qw_pdf_view_close(doc);
+}
+
+static void test_budget(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("cropbox.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewOptions options;
+    QwPdfViewPageText text;
+    QwPdfViewPageFonts fonts;
+    QwPdfViewPageImages images;
+
+    check(bytes != NULL, "budget fixture present");
+    if (bytes == NULL) return;
+    qw_pdf_view_options_init(&options);
+    options.limits.max_bytes = 100u;
+    check(qw_pdf_view_open_memory(bytes, size, &options, &doc, NULL) ==
+              QW_STATUS_ERR_RESOURCE_LIMIT,
+          "max_bytes rejects an oversized input");
+    check(doc == NULL, "rejected open returns no handle");
+    free(bytes);
+
+    bytes = read_fixture("cff-text.pdf", &size);
+    check(bytes != NULL, "budget text fixture present");
+    if (bytes == NULL) return;
+    doc = NULL;
+    qw_pdf_view_options_init(&options);
+    options.limits.max_memory = 64u;
+    check(qw_pdf_view_open_memory(bytes, size, &options, &doc, NULL) ==
+              QW_STATUS_OK,
+          "small memory budget still opens the text document");
+    free(bytes);
+    if (doc != NULL) {
+        memset(&text, 0, sizeof(text));
+        memset(&fonts, 0, sizeof(fonts));
+        check(qw_pdf_view_page_text(doc, 0u, &text) ==
+                  QW_STATUS_ERR_RESOURCE_LIMIT,
+              "text snapshot respects the handle budget");
+        check(qw_pdf_view_page_fonts(doc, 0u, &fonts) ==
+                  QW_STATUS_ERR_RESOURCE_LIMIT,
+              "font snapshot respects the handle budget");
+        qw_pdf_view_close(doc);
+    }
+
+    bytes = read_fixture("image-dct-decode.pdf", &size);
+    check(bytes != NULL, "budget image fixture present");
+    if (bytes == NULL) return;
+    doc = NULL;
+    qw_pdf_view_options_init(&options);
+    options.limits.max_memory = 64u;
+    check(qw_pdf_view_open_memory(bytes, size, &options, &doc, NULL) ==
+              QW_STATUS_OK,
+          "small memory budget still opens the image document");
+    free(bytes);
+    if (doc != NULL) {
+        memset(&images, 0, sizeof(images));
+        check(qw_pdf_view_page_images(doc, 0u, &images) ==
+                  QW_STATUS_ERR_RESOURCE_LIMIT,
+              "image snapshot respects the handle budget");
+        qw_pdf_view_close(doc);
+    }
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
     test_encryption();
     test_text_layer();
     test_image_blobs();
+    test_fonts();
+    test_budget();
     test_action_mapping();
     test_file_and_errors();
     if (failures != 0) {

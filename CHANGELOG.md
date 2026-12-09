@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 - 2026-12-09
+
+- R4 font description: qw_pdf_view_page_fonts() (BaseFont, Subtype, embedded
+  file flags, best-effort glyph count, FontBBox, Ascent/Descent in em units).
+- R9 handle budget: snapshots are charged to QwLimits.max_memory and released
+  on free; max_bytes rejects oversized input at open. Snapshot entry points
+  take a mutable handle because they charge it. ABI bumped to 2.
+
 ## 0.1.0 - 2026-12-09
 
 - New package: application-facing PDF handle layer over `quirewise-pdf`.
