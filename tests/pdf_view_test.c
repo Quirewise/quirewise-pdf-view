@@ -487,6 +487,40 @@ static void test_text_width(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_form_xobjects(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("form-rect.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewPageForms forms;
+
+    check(bytes != NULL, "form fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "form document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    memset(&forms, 0, sizeof(forms));
+    check(qw_pdf_view_page_forms(doc, 0u, &forms) == QW_STATUS_OK,
+          "page forms enumerate");
+    check(forms.count == 1u, "one form");
+    if (forms.count == 1u) {
+        const QwPdfViewForm *form = &forms.items[0];
+        check(form->name != NULL && strcmp(form->name, "Fm0") == 0,
+              "form name");
+        check(form->content != NULL && form->content_size > 4u,
+              "form content decoded");
+        check(memcmp(form->content, "0 0 10 10 re", 11u) == 0,
+              "form content body");
+        check(form->has_matrix == 0, "default form matrix");
+        check(form->bbox.x1 == 10.0 && form->bbox.y1 == 10.0, "form bbox");
+    }
+    qw_pdf_view_page_forms_free(&forms);
+    check(forms.items == NULL && forms.count == 0u, "form free clears");
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -496,6 +530,7 @@ int main(void) {
     test_fonts();
     test_page_content();
     test_text_width();
+    test_form_xobjects();
     test_budget();
     test_action_mapping();
     test_file_and_errors();

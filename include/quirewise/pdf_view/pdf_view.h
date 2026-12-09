@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 4u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 5u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -135,6 +135,46 @@ typedef struct QwPdfViewPageFonts {
     size_t reserved;
     QwPdfViewDoc *owner;
 } QwPdfViewPageFonts;
+
+/* A plain affine matrix (a b c d e f) in PDF order. */
+typedef struct QwPdfViewMatrix {
+    double a;
+    double b;
+    double c;
+    double d;
+    double e;
+    double f;
+} QwPdfViewMatrix;
+
+/* One Form XObject resource of a page. */
+typedef struct QwPdfViewForm {
+    const char *name;        /* XObject name, e.g. "Fm0" */
+    const uint8_t *content;  /* borrowed decoded content, valid until close */
+    size_t content_size;
+    QwPdfViewMatrix matrix;  /* /Matrix, identity when absent */
+    int has_matrix;
+    QwPdfViewBox bbox;       /* /BBox, zeroes when absent */
+} QwPdfViewForm;
+
+typedef struct QwPdfViewPageForms {
+    size_t struct_size;      /* sizeof(QwPdfViewPageForms) */
+    QwPdfViewForm *items;    /* malloc-owned */
+    size_t count;
+    /* internal bookkeeping: bytes charged to the owning handle budget */
+    size_t reserved;
+    QwPdfViewDoc *owner;
+} QwPdfViewPageForms;
+
+/*
+ * Enumerates the Form XObjects of page `index` with their filters-decoded
+ * content (borrowed from the handle, valid until close), /Matrix and /BBox.
+ * Release the snapshot with qw_pdf_view_page_forms_free().
+ */
+QW_API QwStatus qw_pdf_view_page_forms(const QwPdfViewDoc *doc, size_t index,
+                                       QwPdfViewPageForms *out_forms);
+
+/* Releases a form snapshot. Resets the struct; NULL is accepted. */
+QW_API void qw_pdf_view_page_forms_free(QwPdfViewPageForms *forms);
 
 /* What an embedder should do about a failure (R12 mapping). */
 typedef enum QwPdfViewAction {

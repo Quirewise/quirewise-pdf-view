@@ -1190,6 +1190,169 @@ QwStatus qw_pdf_view_text_width(const QwPdfViewDoc *doc, size_t index,
     return QW_STATUS_OK;
 }
 
+
+static int qw_pdf_view_form_count(QwPdfDocument *document, QwPdfObj *xobjects) {
+    size_t i;
+    int count = 0;
+    for (i = 0u; i < xobjects->value.dict.count; ++i) {
+        QwPdfObj *stream = qw_pdf_resolve(document,
+                                          xobjects->value.dict.entries[i].value);
+        const char *subtype;
+        if (stream == NULL || stream->kind != QW_PDF_STREAM) {
+            continue;
+        }
+        subtype = qw_pdf_obj_name(
+            document, qw_pdf_stream_dict_get(document, stream, "Subtype"));
+        if (subtype != NULL && strcmp(subtype, "Form") == 0) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+QwStatus qw_pdf_view_page_forms(const QwPdfViewDoc *doc, size_t index,
+                                QwPdfViewPageForms *out_forms) {
+    const QwPdfPage *page;
+    QwPdfObj *resources;
+    QwPdfObj *xobjects;
+    QwPdfViewForm *items = NULL;
+    size_t count = 0u;
+    size_t i;
+
+    if (doc == NULL || out_forms == NULL || doc->document == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    page = qw_pdf_page(doc->document, index);
+    if (page == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    memset(out_forms, 0, sizeof(*out_forms));
+    out_forms->struct_size = sizeof(*out_forms);
+    resources = qw_pdf_resolve(doc->document, page->resources);
+    if (resources == NULL || resources->kind != QW_PDF_DICT) {
+        return QW_STATUS_OK;
+    }
+    xobjects = qw_pdf_resolve(doc->document,
+                              qw_pdf_dict_get(doc->document, resources,
+                                              "XObject"));
+    if (xobjects == NULL || xobjects->kind != QW_PDF_DICT) {
+        return QW_STATUS_OK;
+    }
+    {
+        int total = qw_pdf_view_form_count(doc->document, xobjects);
+        if (total <= 0) {
+            return QW_STATUS_OK;
+        }
+        items = (QwPdfViewForm *)calloc((size_t)total, sizeof(QwPdfViewForm));
+        if (items == NULL) {
+            return QW_STATUS_ERR_OUT_OF_MEMORY;
+        }
+    }
+    for (i = 0u; i < xobjects->value.dict.count; ++i) {
+        QwPdfDictEntry *entry = &xobjects->value.dict.entries[i];
+        QwPdfObj *stream = qw_pdf_resolve(doc->document, entry->value);
+        const char *subtype;
+        QwPdfObj *matrix;
+        QwPdfObj *bbox;
+        QwBuffer buffer;
+        QwError error;
+        uint8_t *copy;
+
+        if (stream == NULL || stream->kind != QW_PDF_STREAM) {
+            continue;
+        }
+        subtype = qw_pdf_obj_name(
+            doc->document, qw_pdf_stream_dict_get(doc->document, stream,
+                                                  "Subtype"));
+        if (subtype == NULL || strcmp(subtype, "Form") != 0) {
+            continue;
+        }
+        qw_error_clear(&error);
+        qw_buffer_init(&buffer);
+        if (qw_pdf_stream_decode(doc->document, stream, &buffer, &error) !=
+            QW_STATUS_OK) {
+            qw_buffer_free(&buffer);
+            continue;
+        }
+        copy = (uint8_t *)qw_arena_alloc(doc->arena,
+                                         buffer.size == 0u ? 1u : buffer.size,
+                                         1);
+        if (copy == NULL) {
+            qw_buffer_free(&buffer);
+            qw_pdf_view_page_forms_free(out_forms);
+            free(items);
+            return QW_STATUS_ERR_OUT_OF_MEMORY;
+        }
+        if (buffer.size > 0u) {
+            memcpy(copy, buffer.data, buffer.size);
+        }
+        items[count].name = qw_pdf_view_strdup(entry->key);
+        items[count].content = copy;
+        items[count].content_size = buffer.size;
+        qw_buffer_free(&buffer);
+        items[count].matrix = (QwPdfViewMatrix){1.0, 0.0, 0.0, 1.0, 0.0, 0.0};
+        matrix = qw_pdf_resolve(
+            doc->document, qw_pdf_stream_dict_get(doc->document, stream,
+                                                  "Matrix"));
+        if (matrix != NULL && matrix->kind == QW_PDF_ARRAY &&
+            matrix->value.array.count == 6u) {
+            items[count].has_matrix = 1;
+            items[count].matrix.a = qw_pdf_obj_number(
+                doc->document, qw_pdf_array_get(doc->document, matrix, 0u), 1.0);
+            items[count].matrix.b = qw_pdf_obj_number(
+                doc->document, qw_pdf_array_get(doc->document, matrix, 1u), 0.0);
+            items[count].matrix.c = qw_pdf_obj_number(
+                doc->document, qw_pdf_array_get(doc->document, matrix, 2u), 0.0);
+            items[count].matrix.d = qw_pdf_obj_number(
+                doc->document, qw_pdf_array_get(doc->document, matrix, 3u), 1.0);
+            items[count].matrix.e = qw_pdf_obj_number(
+                doc->document, qw_pdf_array_get(doc->document, matrix, 4u), 0.0);
+            items[count].matrix.f = qw_pdf_obj_number(
+                doc->document, qw_pdf_array_get(doc->document, matrix, 5u), 0.0);
+        }
+        bbox = qw_pdf_resolve(doc->document,
+                              qw_pdf_stream_dict_get(doc->document, stream,
+                                                     "BBox"));
+        if (bbox != NULL && bbox->kind == QW_PDF_ARRAY &&
+            bbox->value.array.count == 4u) {
+            items[count].bbox.x0 = qw_pdf_obj_number(
+                doc->document, qw_pdf_array_get(doc->document, bbox, 0u), 0.0);
+            items[count].bbox.y0 = qw_pdf_obj_number(
+                doc->document, qw_pdf_array_get(doc->document, bbox, 1u), 0.0);
+            items[count].bbox.x1 = qw_pdf_obj_number(
+                doc->document, qw_pdf_array_get(doc->document, bbox, 2u), 0.0);
+            items[count].bbox.y1 = qw_pdf_obj_number(
+                doc->document, qw_pdf_array_get(doc->document, bbox, 3u), 0.0);
+        }
+        if (items[count].name == NULL) {
+            qw_pdf_view_page_forms_free(out_forms);
+            free(items);
+            return QW_STATUS_ERR_OUT_OF_MEMORY;
+        }
+        ++count;
+    }
+    out_forms->items = items;
+    out_forms->count = count;
+    out_forms->owner = (QwPdfViewDoc *)doc;
+    return QW_STATUS_OK;
+}
+
+void qw_pdf_view_page_forms_free(QwPdfViewPageForms *forms) {
+    size_t i;
+
+    if (forms == NULL) {
+        return;
+    }
+    for (i = 0u; i < forms->count; ++i) {
+        free((void *)forms->items[i].name);
+    }
+    free(forms->items);
+    memset(forms, 0, sizeof(*forms));
+}
+
 QwPdfViewAction qw_pdf_view_status_action(QwStatus status) {
     switch (status) {
     case QW_STATUS_OK:

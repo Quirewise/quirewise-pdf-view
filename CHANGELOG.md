@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 - 2026-12-09
+
+- `qw_pdf_view_page_forms()` enumerates Form XObjects with filters-decoded
+  borrowed content, /Matrix and /BBox (ABI 5).
+- `qw_pdf_view_text_width()` (0.4.0, ABI 4) measures advances for simple and
+  Type0 fonts.
+
+
 ## 0.3.0 - 2026-12-09
 
 - QwPdfViewRun carries the image placeholder payload (image_data/image_size),
