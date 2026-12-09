@@ -802,6 +802,33 @@ static void test_sampled_shading(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_uncolored_pattern(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("tiling-uncolored.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewScope *scope = NULL;
+    QwPdfViewPattern pattern;
+
+    check(bytes != NULL, "uncolored fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "uncolored document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    check(qw_pdf_view_scope_page(doc, 0u, &scope) == QW_STATUS_OK,
+          "uncolored scope");
+    memset(&pattern, 0, sizeof(pattern));
+    check(qw_pdf_view_pattern_in_scope(doc, scope, "P2", &pattern) ==
+              QW_STATUS_OK,
+          "uncolored pattern resolves");
+    check(pattern.paint_type == 2, "paint type 2");
+    check(pattern.xstep == 10.0, "uncolored steps");
+    qw_pdf_view_scope_free(scope);
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -819,6 +846,7 @@ int main(void) {
     test_pattern();
     test_stitched_shading();
     test_sampled_shading();
+    test_uncolored_pattern();
     test_budget();
     test_action_mapping();
     test_file_and_errors();
