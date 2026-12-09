@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 15u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 16u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -307,6 +307,48 @@ typedef struct QwPdfViewPattern {
     const uint8_t *content; /* borrowed decoded tile content */
     size_t content_size;
 } QwPdfViewPattern;
+
+/* Outline (bookmark) node. Children are malloc-owned and recursively freed. */
+typedef struct QwPdfViewOutlineItem {
+    char *title;             /* malloc-owned UTF-8 */
+    int has_destination;     /* destination resolvable to a page */
+    size_t page_index;
+    int has_xy;              /* destination carries an explicit position */
+    double x;
+    double y;
+    int open;                /* /Count >= 0 */
+    struct QwPdfViewOutlineItem *children;
+    size_t child_count;
+} QwPdfViewOutlineItem;
+
+/* Page link annotation target. */
+typedef struct QwPdfViewLink {
+    QwPdfViewBox rect;
+    int kind;                /* 0 none, 1 page destination, 2 URI */
+    size_t page_index;       /* kind 1 */
+    int has_xy;
+    double x;
+    double y;
+    char *uri;               /* malloc-owned, kind 2 */
+} QwPdfViewLink;
+
+typedef struct QwPdfViewPageLinks {
+    size_t struct_size;
+    QwPdfViewLink *items;    /* malloc-owned */
+    size_t count;
+} QwPdfViewPageLinks;
+
+/* Top-level outline items; *out_count may be 0. */
+QW_API QwStatus qw_pdf_view_outline(const QwPdfViewDoc *doc,
+                                    QwPdfViewOutlineItem **out_items,
+                                    size_t *out_count);
+QW_API void qw_pdf_view_outline_free(QwPdfViewOutlineItem *items,
+                                     size_t count);
+
+/* Link annotations of page `index`. */
+QW_API QwStatus qw_pdf_view_page_links(const QwPdfViewDoc *doc, size_t index,
+                                       QwPdfViewPageLinks *out_links);
+QW_API void qw_pdf_view_page_links_free(QwPdfViewPageLinks *links);
 
 /* Gouraud-shaded triangle mesh (ShadingType 4). Vertices carry position and an
  * RGB colour; triangles index into the vertex array. */

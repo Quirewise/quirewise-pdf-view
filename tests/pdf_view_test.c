@@ -930,6 +930,59 @@ static void test_mesh_lattice(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_outline_and_links(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("bookmarks.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewOutlineItem *items = NULL;
+    size_t count = 0u;
+    QwPdfViewPageLinks links;
+
+    check(bytes != NULL, "bookmarks fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "bookmarks document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    check(qw_pdf_view_outline(doc, &items, &count) == QW_STATUS_OK,
+          "outline resolves");
+    check(count == 2u, "two outline items");
+    if (count == 2u) {
+        check(items[0].title != NULL &&
+                  strcmp(items[0].title, "Chapter One") == 0,
+              "first title");
+        check(items[0].has_destination == 1 && items[0].page_index == 1u,
+              "first destination page");
+        check(items[0].has_xy == 1 && items[0].y == 100.0,
+              "first destination position");
+        check(items[1].title != NULL &&
+                  strcmp(items[1].title, "Chapter Two") == 0,
+              "second title");
+        check(items[1].has_destination == 1 && items[1].page_index == 0u,
+              "named destination resolves");
+    }
+    qw_pdf_view_outline_free(items, count);
+
+    memset(&links, 0, sizeof(links));
+    check(qw_pdf_view_page_links(doc, 0u, &links) == QW_STATUS_OK,
+          "page links");
+    check(links.count == 2u, "two links");
+    if (links.count == 2u) {
+        check(links.items[0].kind == 1 && links.items[0].page_index == 1u,
+              "goto link");
+        check(links.items[0].has_xy == 1 && links.items[0].y == 100.0,
+              "goto position");
+        check(links.items[1].kind == 2 && links.items[1].uri != NULL &&
+                  strcmp(links.items[1].uri, "https://example.com") == 0,
+              "uri link");
+    }
+    qw_pdf_view_page_links_free(&links);
+    check(links.items == NULL && links.count == 0u, "links free clears");
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -951,6 +1004,7 @@ int main(void) {
     test_inline_images();
     test_mesh();
     test_mesh_lattice();
+    test_outline_and_links();
     test_budget();
     test_action_mapping();
     test_file_and_errors();

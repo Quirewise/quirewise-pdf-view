@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.17.0 - 2026-12-09
+
+- Navigation: qw_pdf_view_outline() returns the bookmark tree (title,
+  destination page/position, open state, children) and qw_pdf_view_page_links()
+  returns link annotations with either a page destination or a URI.
+  Destinations resolve explicit arrays and name-tree entries; both snapshots
+  are malloc-owned with dedicated free functions (ABI 16).
+
+
 ## 0.16.0 - 2026-12-09
 
 - Lattice-form Gouraud meshes (ShadingType 5) are accepted by
