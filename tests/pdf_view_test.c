@@ -697,6 +697,39 @@ static void test_radial_shading(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_pattern(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("tiling-pattern.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewScope *scope = NULL;
+    QwPdfViewPattern pattern;
+
+    check(bytes != NULL, "pattern fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "pattern document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    check(qw_pdf_view_scope_page(doc, 0u, &scope) == QW_STATUS_OK,
+          "pattern page scope");
+    memset(&pattern, 0, sizeof(pattern));
+    check(qw_pdf_view_pattern_in_scope(doc, scope, "P1", &pattern) ==
+              QW_STATUS_OK,
+          "pattern resolves");
+    check(pattern.type == 1 && pattern.paint_type == 1, "tiling pattern");
+    check(pattern.xstep == 10.0 && pattern.ystep == 10.0, "tile steps");
+    check(pattern.bbox[2] == 10.0 && pattern.bbox[3] == 10.0, "tile bbox");
+    check(pattern.content != NULL && pattern.content_size > 4u,
+          "tile content decoded");
+    check(qw_pdf_view_pattern_in_scope(doc, scope, "Nope", &pattern) ==
+              QW_STATUS_ERR_UNSUPPORTED,
+          "unknown pattern");
+    qw_pdf_view_scope_free(scope);
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -711,6 +744,7 @@ int main(void) {
     test_annotations();
     test_shading();
     test_radial_shading();
+    test_pattern();
     test_budget();
     test_action_mapping();
     test_file_and_errors();

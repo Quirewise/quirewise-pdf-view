@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 10u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 11u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -260,6 +260,34 @@ typedef struct QwPdfViewShading {
     double exponent;      /* /N of the type 2 function */
     int has_ramp;         /* 1 when c0/c1/exponent are filled */
 } QwPdfViewShading;
+
+/* A tiling pattern reduced to what the display list can express. v1 accepts
+ * PatternType 1 (tiling) and keeps the tile content borrowed from the handle. */
+typedef struct QwPdfViewPattern {
+    int type;             /* /PatternType (1 = tiling) */
+    int paint_type;       /* 1 = coloured, 2 = uncoloured */
+    int tiling_type;      /* /TilingType */
+    double bbox[4];       /* tile bounding box in pattern space */
+    double xstep;         /* horizontal tile spacing */
+    double ystep;         /* vertical tile spacing */
+    QwPdfViewMatrix matrix; /* pattern space -> default space */
+    int has_matrix;
+    const uint8_t *content; /* borrowed decoded tile content */
+    size_t content_size;
+} QwPdfViewPattern;
+
+/* Resolves the pattern named `name` in the scope's /Pattern dictionary. */
+QW_API QwStatus qw_pdf_view_pattern_in_scope(const QwPdfViewDoc *doc,
+                                             const QwPdfViewScope *scope,
+                                             const char *name,
+                                             QwPdfViewPattern *out_pattern);
+
+/* Scope for the pattern's own /Resources (parent when the pattern has none). */
+QW_API QwStatus qw_pdf_view_scope_pattern(const QwPdfViewDoc *doc,
+                                          size_t index,
+                                          const QwPdfViewScope *parent,
+                                          const char *name,
+                                          QwPdfViewScope **out_scope);
 
 /* Resolves the shading named `name` in the scope's /Shading dictionary. */
 QW_API QwStatus qw_pdf_view_shading_in_scope(const QwPdfViewDoc *doc,

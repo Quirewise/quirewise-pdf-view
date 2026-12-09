@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.0 - 2026-12-09
+
+- Tiling patterns (PatternType 1): qw_pdf_view_pattern_in_scope() exposes
+  paint type, bbox, XStep/YStep, /Matrix and the decoded tile content, and
+  qw_pdf_view_scope_pattern() gives the tile its own resource scope (ABI 11).
+
+
 ## 0.10.0 - 2026-12-09
 
 - Shading lookup also covers radial shadings (type 3): /Coords carries six

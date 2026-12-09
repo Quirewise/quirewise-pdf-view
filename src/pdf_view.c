@@ -2005,6 +2005,163 @@ QwStatus qw_pdf_view_shading_in_scope(const QwPdfViewDoc *doc,
     return QW_STATUS_OK;
 }
 
+
+static QwPdfObj *qw_pdf_view_scope_pattern_stream(QwPdfDocument *document,
+                                                  QwPdfObj *resources,
+                                                  const char *name) {
+    QwPdfObj *patterns;
+    size_t i;
+
+    if (resources == NULL || resources->kind != QW_PDF_DICT) {
+        return NULL;
+    }
+    patterns = qw_pdf_resolve(document,
+                              qw_pdf_dict_get(document, resources, "Pattern"));
+    if (patterns == NULL || patterns->kind != QW_PDF_DICT) {
+        return NULL;
+    }
+    for (i = 0u; i < patterns->value.dict.count; ++i) {
+        if (strcmp(patterns->value.dict.entries[i].key, name) == 0) {
+            return qw_pdf_resolve(document,
+                                  patterns->value.dict.entries[i].value);
+        }
+    }
+    return NULL;
+}
+
+QwStatus qw_pdf_view_pattern_in_scope(const QwPdfViewDoc *doc,
+                                      const QwPdfViewScope *scope,
+                                      const char *name,
+                                      QwPdfViewPattern *out_pattern) {
+    QwPdfObj *pattern;
+    QwPdfObj *bbox;
+    QwPdfObj *matrix;
+    QwBuffer buffer;
+    QwError error;
+    uint8_t *copy;
+    size_t i;
+
+    if (doc == NULL || doc->document == NULL || scope == NULL ||
+        name == NULL || out_pattern == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    if (scope->doc != doc) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    pattern = qw_pdf_view_scope_pattern_stream(doc->document,
+                                               scope->resources, name);
+    if (pattern == NULL || pattern->kind != QW_PDF_STREAM) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    memset(out_pattern, 0, sizeof(*out_pattern));
+    out_pattern->type = (int)qw_pdf_obj_int(
+        doc->document, qw_pdf_stream_dict_get(doc->document, pattern,
+                                              "PatternType"), 0);
+    out_pattern->paint_type = (int)qw_pdf_obj_int(
+        doc->document, qw_pdf_stream_dict_get(doc->document, pattern,
+                                              "PaintType"), 1);
+    out_pattern->tiling_type = (int)qw_pdf_obj_int(
+        doc->document, qw_pdf_stream_dict_get(doc->document, pattern,
+                                              "TilingType"), 1);
+    out_pattern->xstep = qw_pdf_obj_number(
+        doc->document, qw_pdf_stream_dict_get(doc->document, pattern,
+                                              "XStep"), 0.0);
+    out_pattern->ystep = qw_pdf_obj_number(
+        doc->document, qw_pdf_stream_dict_get(doc->document, pattern,
+                                              "YStep"), 0.0);
+    bbox = qw_pdf_resolve(
+        doc->document, qw_pdf_stream_dict_get(doc->document, pattern,
+                                              "BBox"));
+    if (bbox != NULL && bbox->kind == QW_PDF_ARRAY &&
+        bbox->value.array.count == 4u) {
+        for (i = 0u; i < 4u; ++i) {
+            out_pattern->bbox[i] = qw_pdf_obj_number(
+                doc->document, qw_pdf_array_get(doc->document, bbox, i), 0.0);
+        }
+    }
+    matrix = qw_pdf_resolve(
+        doc->document, qw_pdf_stream_dict_get(doc->document, pattern,
+                                              "Matrix"));
+    if (matrix != NULL && matrix->kind == QW_PDF_ARRAY &&
+        matrix->value.array.count == 6u) {
+        out_pattern->has_matrix = 1;
+        out_pattern->matrix.a = qw_pdf_obj_number(
+            doc->document, qw_pdf_array_get(doc->document, matrix, 0u), 1.0);
+        out_pattern->matrix.b = qw_pdf_obj_number(
+            doc->document, qw_pdf_array_get(doc->document, matrix, 1u), 0.0);
+        out_pattern->matrix.c = qw_pdf_obj_number(
+            doc->document, qw_pdf_array_get(doc->document, matrix, 2u), 0.0);
+        out_pattern->matrix.d = qw_pdf_obj_number(
+            doc->document, qw_pdf_array_get(doc->document, matrix, 3u), 1.0);
+        out_pattern->matrix.e = qw_pdf_obj_number(
+            doc->document, qw_pdf_array_get(doc->document, matrix, 4u), 0.0);
+        out_pattern->matrix.f = qw_pdf_obj_number(
+            doc->document, qw_pdf_array_get(doc->document, matrix, 5u), 0.0);
+    }
+    qw_error_clear(&error);
+    qw_buffer_init(&buffer);
+    if (qw_pdf_stream_decode(doc->document, pattern, &buffer, &error) !=
+        QW_STATUS_OK) {
+        qw_buffer_free(&buffer);
+        return QW_STATUS_ERR_DECODE;
+    }
+    copy = (uint8_t *)qw_arena_alloc(doc->arena,
+                                     buffer.size == 0u ? 1u : buffer.size, 1);
+    if (copy == NULL) {
+        qw_buffer_free(&buffer);
+        return QW_STATUS_ERR_OUT_OF_MEMORY;
+    }
+    if (buffer.size > 0u) {
+        memcpy(copy, buffer.data, buffer.size);
+    }
+    out_pattern->content = copy;
+    out_pattern->content_size = buffer.size;
+    qw_buffer_free(&buffer);
+    return QW_STATUS_OK;
+}
+
+QwStatus qw_pdf_view_scope_pattern(const QwPdfViewDoc *doc, size_t index,
+                                   const QwPdfViewScope *parent,
+                                   const char *name,
+                                   QwPdfViewScope **out_scope) {
+    const QwPdfPage *page;
+    QwPdfObj *resources;
+    QwPdfObj *pattern;
+    QwPdfObj *pattern_resources;
+
+    if (doc == NULL || doc->document == NULL || out_scope == NULL ||
+        name == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    page = qw_pdf_page(doc->document, index);
+    if (page == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    resources = qw_pdf_view_scope_dict(doc->document, page, parent);
+    if (resources == NULL || resources->kind != QW_PDF_DICT) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    pattern = qw_pdf_view_scope_pattern_stream(doc->document, resources, name);
+    if (pattern == NULL || pattern->kind != QW_PDF_STREAM) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    pattern_resources = qw_pdf_resolve(
+        doc->document, qw_pdf_stream_dict_get(doc->document, pattern,
+                                              "Resources"));
+    if (pattern_resources == NULL ||
+        pattern_resources->kind != QW_PDF_DICT) {
+        pattern_resources = resources;
+    }
+    return qw_pdf_view_scope_alloc((QwPdfViewDoc *)doc, parent,
+                                   pattern_resources, out_scope);
+}
+
 QwPdfViewAction qw_pdf_view_status_action(QwStatus status) {
     switch (status) {
     case QW_STATUS_OK:
