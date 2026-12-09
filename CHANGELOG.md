@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.0 - 2026-12-09
+
+- Navigation extras: qw_pdf_view_page_labels() returns /PageLabels ranges
+  (start page, style, start number, prefix) and qw_pdf_view_preferences()
+  returns the /ViewerPreferences subset (hide flags, fit window, doc title,
+  direction, print scaling). ABI 17.
+
+
 ## 0.17.0 - 2026-12-09
 
 - Navigation: qw_pdf_view_outline() returns the bookmark tree (title,

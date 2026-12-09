@@ -3448,6 +3448,158 @@ void qw_pdf_view_page_links_free(QwPdfViewPageLinks *links) {
     memset(links, 0, sizeof(*links));
 }
 
+
+QwStatus qw_pdf_view_page_labels(const QwPdfViewDoc *doc,
+                                 QwPdfViewPageLabel **out_items,
+                                 size_t *out_count) {
+    QwPdfObj *root;
+    QwPdfObj *labels;
+    QwPdfObj *nums;
+    QwPdfViewPageLabel *items = NULL;
+    size_t count = 0u;
+    size_t i;
+
+    if (doc == NULL || doc->document == NULL || out_items == NULL ||
+        out_count == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    *out_items = NULL;
+    *out_count = 0u;
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    root = qw_pdf_resolve(doc->document, doc->document->root);
+    if (root == NULL) {
+        return QW_STATUS_OK;
+    }
+    labels = qw_pdf_resolve(doc->document,
+                            qw_pdf_dict_get(doc->document, root,
+                                            "PageLabels"));
+    if (labels == NULL || labels->kind != QW_PDF_DICT) {
+        return QW_STATUS_OK;
+    }
+    nums = qw_pdf_resolve(doc->document,
+                          qw_pdf_dict_get(doc->document, labels, "Nums"));
+    if (nums == NULL || nums->kind != QW_PDF_ARRAY) {
+        return QW_STATUS_OK;
+    }
+    if (nums->value.array.count == 0u) {
+        return QW_STATUS_OK;
+    }
+    items = (QwPdfViewPageLabel *)calloc(nums->value.array.count / 2u + 1u,
+                                         sizeof(QwPdfViewPageLabel));
+    if (items == NULL) {
+        return QW_STATUS_ERR_OUT_OF_MEMORY;
+    }
+    for (i = 0u; i + 1u < nums->value.array.count; i += 2u) {
+        long long start = qw_pdf_obj_int(
+            doc->document, qw_pdf_array_get(doc->document, nums, i), -1);
+        QwPdfObj *definition = qw_pdf_resolve(
+            doc->document, qw_pdf_array_get(doc->document, nums, i + 1u));
+        QwPdfObj *style;
+        QwPdfObj *prefix;
+        const char *text;
+
+        if (start < 0 || definition == NULL ||
+            definition->kind != QW_PDF_DICT) {
+            continue;
+        }
+        items[count].start_page = (size_t)start;
+        style = qw_pdf_dict_get(doc->document, definition, "S");
+        items[count].style = 0;
+        if (style != NULL) {
+            const char *name = qw_pdf_obj_name(doc->document, style);
+            if (name != NULL) {
+                if (strcmp(name, "R") == 0) items[count].style = 1;
+                else if (strcmp(name, "r") == 0) items[count].style = 2;
+                else if (strcmp(name, "A") == 0) items[count].style = 3;
+                else if (strcmp(name, "a") == 0) items[count].style = 4;
+            }
+        }
+        items[count].start_number = (int)qw_pdf_obj_int(
+            doc->document, qw_pdf_dict_get(doc->document, definition, "St"),
+            1);
+        prefix = qw_pdf_dict_get(doc->document, definition, "P");
+        text = qw_pdf_string_text(doc->document, prefix);
+        items[count].prefix = qw_pdf_view_strdup(text != NULL ? text : "");
+        if (items[count].prefix == NULL) {
+            qw_pdf_view_page_labels_free(items, count);
+            return QW_STATUS_ERR_OUT_OF_MEMORY;
+        }
+        ++count;
+    }
+    *out_items = items;
+    *out_count = count;
+    return QW_STATUS_OK;
+}
+
+void qw_pdf_view_page_labels_free(QwPdfViewPageLabel *items, size_t count) {
+    size_t i;
+    if (items == NULL) {
+        return;
+    }
+    for (i = 0u; i < count; ++i) {
+        free(items[i].prefix);
+    }
+    free(items);
+}
+
+QwStatus qw_pdf_view_preferences(const QwPdfViewDoc *doc,
+                                 QwPdfViewPreferences *out_prefs) {
+    QwPdfObj *root;
+    QwPdfObj *prefs;
+
+    if (doc == NULL || doc->document == NULL || out_prefs == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    memset(out_prefs, 0, sizeof(*out_prefs));
+    root = qw_pdf_resolve(doc->document, doc->document->root);
+    if (root == NULL) {
+        return QW_STATUS_OK;
+    }
+    prefs = qw_pdf_resolve(doc->document,
+                           qw_pdf_dict_get(doc->document, root,
+                                           "ViewerPreferences"));
+    if (prefs == NULL || prefs->kind != QW_PDF_DICT) {
+        return QW_STATUS_OK;
+    }
+    {
+        QwPdfObj *value = qw_pdf_dict_get(doc->document, prefs, "HideToolbar");
+        out_prefs->hide_toolbar = value != NULL && value->kind == QW_PDF_BOOL &&
+                                  value->value.boolean != 0;
+        value = qw_pdf_dict_get(doc->document, prefs, "HideMenubar");
+        out_prefs->hide_menubar = value != NULL && value->kind == QW_PDF_BOOL &&
+                                  value->value.boolean != 0;
+        value = qw_pdf_dict_get(doc->document, prefs, "HideWindowUI");
+        out_prefs->hide_window_ui = value != NULL &&
+                                    value->kind == QW_PDF_BOOL &&
+                                    value->value.boolean != 0;
+        value = qw_pdf_dict_get(doc->document, prefs, "FitWindow");
+        out_prefs->fit_window = value != NULL && value->kind == QW_PDF_BOOL &&
+                                value->value.boolean != 0;
+        value = qw_pdf_dict_get(doc->document, prefs, "DisplayDocTitle");
+        out_prefs->display_doc_title = value != NULL &&
+                                       value->kind == QW_PDF_BOOL &&
+                                       value->value.boolean != 0;
+        value = qw_pdf_dict_get(doc->document, prefs, "Direction");
+        {
+            const char *name = qw_pdf_obj_name(doc->document, value);
+            out_prefs->direction =
+                name != NULL && strcmp(name, "R2L") == 0 ? 1 : 0;
+        }
+        value = qw_pdf_dict_get(doc->document, prefs, "PrintScaling");
+        {
+            const char *name = qw_pdf_obj_name(doc->document, value);
+            out_prefs->print_scaling_none =
+                name != NULL && strcmp(name, "None") == 0;
+        }
+    }
+    return QW_STATUS_OK;
+}
+
 QwPdfViewAction qw_pdf_view_status_action(QwStatus status) {
     switch (status) {
     case QW_STATUS_OK:

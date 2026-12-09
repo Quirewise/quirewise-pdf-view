@@ -983,6 +983,47 @@ static void test_outline_and_links(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_labels_and_preferences(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("labels-prefs.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewPageLabel *labels = NULL;
+    size_t count = 0u;
+    QwPdfViewPreferences prefs;
+
+    check(bytes != NULL, "labels fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "labels document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    check(qw_pdf_view_page_labels(doc, &labels, &count) == QW_STATUS_OK,
+          "page labels resolve");
+    check(count == 2u, "two label ranges");
+    if (count == 2u) {
+        check(labels[0].start_page == 0u && labels[0].style == 0,
+              "first range");
+        check(labels[0].prefix != NULL &&
+                  strcmp(labels[0].prefix, "Cover ") == 0,
+              "first prefix");
+        check(labels[0].start_number == 1, "first start number");
+        check(labels[1].start_page == 2u && labels[1].style == 2,
+              "second range lower roman");
+    }
+    qw_pdf_view_page_labels_free(labels, count);
+
+    memset(&prefs, 0, sizeof(prefs));
+    check(qw_pdf_view_preferences(doc, &prefs) == QW_STATUS_OK,
+          "preferences resolve");
+    check(prefs.hide_toolbar == 1, "hide toolbar");
+    check(prefs.display_doc_title == 1, "display doc title");
+    check(prefs.direction == 1, "r2l direction");
+    check(prefs.print_scaling_none == 1, "print scaling none");
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -1005,6 +1046,7 @@ int main(void) {
     test_mesh();
     test_mesh_lattice();
     test_outline_and_links();
+    test_labels_and_preferences();
     test_budget();
     test_action_mapping();
     test_file_and_errors();

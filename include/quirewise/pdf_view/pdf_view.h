@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 16u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 17u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -307,6 +307,35 @@ typedef struct QwPdfViewPattern {
     const uint8_t *content; /* borrowed decoded tile content */
     size_t content_size;
 } QwPdfViewPattern;
+
+/* One /PageLabels range: pages [start_page, next_start) share this numbering. */
+typedef struct QwPdfViewPageLabel {
+    size_t start_page;
+    int style;              /* PDF /S: 0 decimal, 1 upper roman, 2 lower roman,
+                             * 3 upper alpha, 4 lower alpha */
+    int start_number;       /* /St, default 1 */
+    char *prefix;           /* malloc-owned /P, may be "" */
+} QwPdfViewPageLabel;
+
+/* Catalog /ViewerPreferences subset. */
+typedef struct QwPdfViewPreferences {
+    int hide_toolbar;
+    int hide_menubar;
+    int hide_window_ui;
+    int fit_window;
+    int display_doc_title;
+    int direction;          /* /Direction: 0 L2R, 1 R2L */
+    int print_scaling_none;
+} QwPdfViewPreferences;
+
+QW_API QwStatus qw_pdf_view_page_labels(const QwPdfViewDoc *doc,
+                                        QwPdfViewPageLabel **out_items,
+                                        size_t *out_count);
+QW_API void qw_pdf_view_page_labels_free(QwPdfViewPageLabel *items,
+                                         size_t count);
+
+QW_API QwStatus qw_pdf_view_preferences(const QwPdfViewDoc *doc,
+                                        QwPdfViewPreferences *out_prefs);
 
 /* Outline (bookmark) node. Children are malloc-owned and recursively freed. */
 typedef struct QwPdfViewOutlineItem {
