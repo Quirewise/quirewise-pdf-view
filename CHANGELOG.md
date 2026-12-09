@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.0 - 2026-12-09
+
+- Inline images: qw_pdf_view_page_inline_images() scans the decoded page
+  content for BI/ID/EI regions and exposes the payload (malloc-owned), its
+  media type, dimensions and the byte offsets of BI/EI. Unfiltered samples
+  and DCTDecode are handled; other filters are skipped (ABI 14).
+
+
 ## 0.13.0 - 2026-12-09
 
 - Sampled functions (FunctionType 0) are flattened into the shading ramp:

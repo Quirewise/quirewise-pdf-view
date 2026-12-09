@@ -2441,6 +2441,304 @@ QwStatus qw_pdf_view_scope_pattern(const QwPdfViewDoc *doc, size_t index,
                                    pattern_resources, out_scope);
 }
 
+
+static int qw_pdf_view_inline_delimiter(uint8_t c) {
+    return c == 0u || c == 9u || c == 10u || c == 12u || c == 13u || c == 32u ||
+           c == '(' || c == ')' || c == '<' || c == '>' || c == '[' ||
+           c == ']' || c == '{' || c == '}' || c == '/' || c == '%';
+}
+
+static size_t qw_pdf_view_inline_skip_ws(const uint8_t *data, size_t size,
+                                         size_t pos) {
+    while (pos < size &&
+           (data[pos] == 9u || data[pos] == 10u || data[pos] == 12u ||
+            data[pos] == 13u || data[pos] == 32u)) {
+        ++pos;
+    }
+    return pos;
+}
+
+static int qw_pdf_view_inline_word(const uint8_t *data, size_t size,
+                                   size_t *pos, char *out, size_t out_size) {
+    size_t start = *pos;
+    size_t length = 0u;
+    while (*pos < size && !qw_pdf_view_inline_delimiter(data[*pos])) {
+        if (length + 1u < out_size) {
+            out[length++] = (char)data[*pos];
+        }
+        ++*pos;
+    }
+    out[length] = '\0';
+    return length > 0u || *pos > start;
+}
+
+static int qw_pdf_view_inline_number(const char *text, double *out_value) {
+    char *end = NULL;
+    double value;
+    if (text == NULL || text[0] == '\0') {
+        return 0;
+    }
+    value = strtod(text, &end);
+    if (end == text || (end != NULL && *end != '\0')) {
+        return 0;
+    }
+    *out_value = value;
+    return 1;
+}
+
+static int qw_pdf_view_inline_components(const char *cs) {
+    if (cs == NULL) return 0;
+    if (strcmp(cs, "G") == 0 || strcmp(cs, "DeviceGray") == 0 ||
+        strcmp(cs, "CalGray") == 0) {
+        return 1;
+    }
+    if (strcmp(cs, "RGB") == 0 || strcmp(cs, "DeviceRGB") == 0 ||
+        strcmp(cs, "CalRGB") == 0) {
+        return 3;
+    }
+    if (strcmp(cs, "CMYK") == 0 || strcmp(cs, "DeviceCMYK") == 0) {
+        return 4;
+    }
+    return 0;
+}
+
+QwStatus qw_pdf_view_page_inline_images(const QwPdfViewDoc *doc, size_t index,
+                                        QwPdfViewPageInlineImages *out_images) {
+    const QwPdfPage *page;
+    const uint8_t *data;
+    size_t size;
+    size_t pos = 0u;
+    QwPdfViewInlineImage *items = NULL;
+    size_t count = 0u;
+    size_t capacity = 0u;
+
+    if (doc == NULL || out_images == NULL || doc->document == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    page = qw_pdf_page(doc->document, index);
+    if (page == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    memset(out_images, 0, sizeof(*out_images));
+    out_images->struct_size = sizeof(*out_images);
+    data = page->content.data;
+    size = page->content.size;
+    while (pos + 1u < size) {
+        size_t bi = pos;
+        if (!(data[bi] == 'B' && data[bi + 1u] == 'I') ||
+            (bi > 0u && !qw_pdf_view_inline_delimiter(data[bi - 1u])) ||
+            (bi + 2u < size && !qw_pdf_view_inline_delimiter(data[bi + 2u]))) {
+            ++pos;
+            continue;
+        }
+        {
+            size_t cursor = bi + 2u;
+            double width = 0.0;
+            double height = 0.0;
+            double bpc = 8.0;
+            char cs[32] = {0};
+            char filter[32] = {0};
+            int ok = 1;
+            size_t data_start = 0u;
+            size_t payload_start = 0u;
+            size_t payload_size = 0u;
+            size_t end = 0u;
+
+            while (cursor < size) {
+                char key[64];
+                cursor = qw_pdf_view_inline_skip_ws(data, size, cursor);
+                if (cursor + 1u < size && data[cursor] == 'I' &&
+                    data[cursor + 1u] == 'D' &&
+                    (cursor + 2u >= size ||
+                     qw_pdf_view_inline_delimiter(data[cursor + 2u]))) {
+                    data_start = cursor + 2u;
+                    if (data_start < size &&
+                        (data[data_start] == 32u || data[data_start] == 10u ||
+                         data[data_start] == 13u)) {
+                        ++data_start;
+                    }
+                    break;
+                }
+                if (data[cursor] != '/') {
+                    ++cursor;
+                    continue;
+                }
+                ++cursor;
+                if (!qw_pdf_view_inline_word(data, size, &cursor, key,
+                                             sizeof(key))) {
+                    ok = 0;
+                    break;
+                }
+                cursor = qw_pdf_view_inline_skip_ws(data, size, cursor);
+                if (cursor >= size) {
+                    ok = 0;
+                    break;
+                }
+                if (data[cursor] == '/') {
+                    char value[32];
+                    ++cursor;
+                    if (!qw_pdf_view_inline_word(data, size, &cursor, value,
+                                                 sizeof(value))) {
+                        ok = 0;
+                        break;
+                    }
+                    if (strcmp(key, "CS") == 0) {
+                        memcpy(cs, value, sizeof(cs) - 1u);
+                    } else if (strcmp(key, "F") == 0) {
+                        memcpy(filter, value, sizeof(filter) - 1u);
+                    }
+                    continue;
+                }
+                if (data[cursor] == '[') {
+                    size_t depth = 0u;
+                    while (cursor < size &&
+                           !(data[cursor] == ']' && depth == 1u)) {
+                        if (data[cursor] == '[') ++depth;
+                        if (data[cursor] == ']') --depth;
+                        ++cursor;
+                    }
+                    ++cursor;
+                    if (strcmp(key, "F") == 0) {
+                        filter[0] = '\0';
+                    }
+                    continue;
+                }
+                {
+                    char value[32];
+                    if (!qw_pdf_view_inline_word(data, size, &cursor, value,
+                                                 sizeof(value))) {
+                        ok = 0;
+                        break;
+                    }
+                    if (strcmp(key, "W") == 0) {
+                        ok = qw_pdf_view_inline_number(value, &width);
+                    } else if (strcmp(key, "H") == 0) {
+                        ok = qw_pdf_view_inline_number(value, &height);
+                    } else if (strcmp(key, "BPC") == 0) {
+                        ok = qw_pdf_view_inline_number(value, &bpc);
+                    }
+                }
+                if (!ok) break;
+            }
+            if (data_start == 0u) {
+                ++pos;
+                continue;
+            }
+            {
+                int components = qw_pdf_view_inline_components(cs);
+                int expected = (int)((double)components * width * height *
+                                     bpc / 8.0);
+                if (filter[0] != '\0' && strcmp(filter, "DCTDecode") != 0) {
+                    /* Unsupported filter: skip to the next EI and move on. */
+                    size_t scan = data_start;
+                    while (scan + 1u < size &&
+                           !(data[scan] == 'E' && data[scan + 1u] == 'I' &&
+                             qw_pdf_view_inline_delimiter(data[scan - 1u]))) {
+                        ++scan;
+                    }
+                    pos = scan + 2u;
+                    continue;
+                }
+                if (filter[0] == '\0' && expected > 0 &&
+                    data_start + (size_t)expected <= size) {
+                    payload_start = data_start;
+                    payload_size = (size_t)expected;
+                    {
+                        size_t scan = data_start + payload_size;
+                        while (scan < size && qw_pdf_view_inline_delimiter(
+                                                   data[scan]) &&
+                               !(data[scan] == 'E' &&
+                                 scan + 1u < size && data[scan + 1u] == 'I')) {
+                            ++scan;
+                        }
+                        if (scan + 1u < size && data[scan] == 'E' &&
+                            data[scan + 1u] == 'I') {
+                            end = scan + 2u;
+                        }
+                    }
+                } else if (filter[0] == '\0') {
+                    ++pos;
+                    continue;
+                } else {
+                    size_t scan = data_start;
+                    while (scan + 1u < size &&
+                           !(data[scan] == 'E' && data[scan + 1u] == 'I' &&
+                             qw_pdf_view_inline_delimiter(data[scan - 1u]))) {
+                        ++scan;
+                    }
+                    payload_start = data_start;
+                    payload_size = scan > data_start ? scan - data_start : 0u;
+                    end = scan + 2u;
+                }
+                if (end == 0u || payload_size == 0u) {
+                    ++pos;
+                    continue;
+                }
+                if (count == capacity) {
+                    size_t next = capacity == 0u ? 4u : capacity * 2u;
+                    QwPdfViewInlineImage *grown =
+                        (QwPdfViewInlineImage *)realloc(items,
+                                                        next * sizeof(*items));
+                    if (grown == NULL) {
+                        qw_pdf_view_page_inline_images_free(out_images);
+                        free(items);
+                        return QW_STATUS_ERR_OUT_OF_MEMORY;
+                    }
+                    items = grown;
+                    capacity = next;
+                }
+                {
+                    QwPdfViewInlineImage *item = &items[count];
+                    uint8_t *copy = (uint8_t *)malloc(payload_size);
+                    if (copy == NULL) {
+                        qw_pdf_view_page_inline_images_free(out_images);
+                        free(items);
+                        return QW_STATUS_ERR_OUT_OF_MEMORY;
+                    }
+                    memcpy(copy, data + payload_start, payload_size);
+                    memset(item, 0, sizeof(*item));
+                    item->offset = bi;
+                    item->end_offset = end;
+                    item->image.data = copy;
+                    item->image.size = payload_size;
+                    item->image.media_type =
+                        qw_pdf_view_strdup(filter[0] == '\0'
+                                               ? "application/octet-stream"
+                                               : "image/jpeg");
+                    item->image.is_encoded = filter[0] == '\0' ? 0 : 1;
+                    item->image.width = (uint32_t)width;
+                    item->image.height = (uint32_t)height;
+                    item->image.bits_per_component = (int)bpc;
+                    item->image.color_components =
+                        qw_pdf_view_inline_components(cs);
+                    ++count;
+                }
+                pos = end;
+            }
+        }
+    }
+    out_images->items = items;
+    out_images->count = count;
+    return QW_STATUS_OK;
+}
+
+void qw_pdf_view_page_inline_images_free(
+    QwPdfViewPageInlineImages *images) {
+    size_t i;
+    if (images == NULL) {
+        return;
+    }
+    for (i = 0u; i < images->count; ++i) {
+        free((void *)images->items[i].image.data);
+        free((void *)images->items[i].image.media_type);
+    }
+    free(images->items);
+    memset(images, 0, sizeof(*images));
+}
+
 QwPdfViewAction qw_pdf_view_status_action(QwStatus status) {
     switch (status) {
     case QW_STATUS_OK:

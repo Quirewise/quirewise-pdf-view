@@ -829,6 +829,41 @@ static void test_uncolored_pattern(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_inline_images(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("inline-image.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewPageInlineImages inlines;
+
+    check(bytes != NULL, "inline fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "inline document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    memset(&inlines, 0, sizeof(inlines));
+    check(qw_pdf_view_page_inline_images(doc, 0u, &inlines) == QW_STATUS_OK,
+          "inline images scan");
+    check(inlines.count == 1u, "one inline image");
+    if (inlines.count == 1u) {
+        const QwPdfViewInlineImage *image = &inlines.items[0];
+        check(image->offset < image->end_offset, "inline offsets");
+        check(image->image.size == 6u, "inline payload size");
+        check(image->image.width == 2u && image->image.height == 1u,
+              "inline dimensions");
+        check(image->image.media_type != NULL &&
+                  strcmp(image->image.media_type, "application/octet-stream") == 0,
+              "inline media type");
+        check(image->image.data[0] == 255u && image->image.data[5] == 255u,
+              "inline samples");
+    }
+    qw_pdf_view_page_inline_images_free(&inlines);
+    check(inlines.items == NULL && inlines.count == 0u, "inline free clears");
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -847,6 +882,7 @@ int main(void) {
     test_stitched_shading();
     test_sampled_shading();
     test_uncolored_pattern();
+    test_inline_images();
     test_budget();
     test_action_mapping();
     test_file_and_errors();

@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 13u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 14u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -269,6 +269,29 @@ typedef struct QwPdfViewShading {
     double stop_t[QW_PDF_VIEW_MAX_STOPS];
     double stop_rgb[QW_PDF_VIEW_MAX_STOPS][3];
 } QwPdfViewShading;
+
+/* An inline image (BI ... ID <data> EI) found in a page content stream.
+ * v1 understands unfiltered samples and DCTDecode payloads. */
+typedef struct QwPdfViewInlineImage {
+    size_t offset;        /* byte offset of "BI" in the decoded page content */
+    size_t end_offset;    /* byte offset just past "EI" */
+    QwPdfViewImage image; /* payload is malloc-owned; name is NULL */
+} QwPdfViewInlineImage;
+
+typedef struct QwPdfViewPageInlineImages {
+    size_t struct_size;
+    QwPdfViewInlineImage *items; /* malloc-owned */
+    size_t count;
+} QwPdfViewPageInlineImages;
+
+/* Scans the decoded page content for inline images. */
+QW_API QwStatus qw_pdf_view_page_inline_images(
+    const QwPdfViewDoc *doc, size_t index,
+    QwPdfViewPageInlineImages *out_images);
+
+/* Releases an inline-image snapshot. NULL is accepted. */
+QW_API void qw_pdf_view_page_inline_images_free(
+    QwPdfViewPageInlineImages *images);
 
 /* A tiling pattern reduced to what the display list can express. v1 accepts
  * PatternType 1 (tiling) and keeps the tile content borrowed from the handle. */
