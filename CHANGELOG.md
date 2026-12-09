@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.0 - 2026-12-09
+
+- Shading lookup also covers radial shadings (type 3): /Coords carries six
+  values (x0 y0 r0 x1 y1 r1). The struct grew, so ABI is 10.
+
+
 ## 0.9.0 - 2026-12-09
 
 - `qw_pdf_view_shading_in_scope()` resolves a /Shading entry in the active

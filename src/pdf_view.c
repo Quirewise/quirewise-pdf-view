@@ -1960,12 +1960,14 @@ QwStatus qw_pdf_view_shading_in_scope(const QwPdfViewDoc *doc,
         0);
     coords = qw_pdf_resolve(doc->document,
                             qw_pdf_dict_get(doc->document, shading, "Coords"));
-    if (coords != NULL && coords->kind == QW_PDF_ARRAY &&
-        coords->value.array.count >= 4u) {
-        for (i = 0u; i < 4u; ++i) {
-            out_shading->coords[i] = qw_pdf_obj_number(
-                doc->document, qw_pdf_array_get(doc->document, coords, i),
-                0.0);
+    if (coords != NULL && coords->kind == QW_PDF_ARRAY) {
+        size_t needed = out_shading->type == 3 ? 6u : 4u;
+        if (coords->value.array.count >= needed) {
+            for (i = 0u; i < needed; ++i) {
+                out_shading->coords[i] = qw_pdf_obj_number(
+                    doc->document, qw_pdf_array_get(doc->document, coords, i),
+                    0.0);
+            }
         }
     }
     extend = qw_pdf_resolve(doc->document,

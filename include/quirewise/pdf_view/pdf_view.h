@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 9u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 10u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -248,11 +248,12 @@ QW_API void qw_pdf_view_page_annotations_free(
     QwPdfViewPageAnnotations *annotations);
 
 /* A shading resource reduced to what the display list can express.
- * v1 understands axial shadings (type 2) with an exponential function (type 2):
- * a linear ramp between two RGB colours. Everything else sets has_ramp = 0. */
+ * v1 understands axial (type 2: x0 y0 x1 y1) and radial (type 3: x0 y0 r0 x1 y1
+ * r1) shadings with an exponential function (type 2): a ramp between two RGB
+ * colours. Everything else sets has_ramp = 0. */
 typedef struct QwPdfViewShading {
-    int type;             /* PDF /ShadingType (2 = axial) */
-    double coords[4];     /* x0 y0 x1 y1 in shading space */
+    int type;             /* PDF /ShadingType (2 = axial, 3 = radial) */
+    double coords[6];     /* axial: x0 y0 x1 y1; radial: x0 y0 r0 x1 y1 r1 */
     int extend[2];        /* /Extend flags */
     double c0[3];         /* start colour, 0..1 RGB */
     double c1[3];         /* end colour, 0..1 RGB */

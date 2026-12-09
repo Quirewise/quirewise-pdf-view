@@ -664,6 +664,39 @@ static void test_shading(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_radial_shading(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("shading-radial.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewScope *scope = NULL;
+    QwPdfViewShading shading;
+
+    check(bytes != NULL, "radial fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "radial document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    check(qw_pdf_view_scope_page(doc, 0u, &scope) == QW_STATUS_OK,
+          "radial page scope");
+    memset(&shading, 0, sizeof(shading));
+    check(qw_pdf_view_shading_in_scope(doc, scope, "Sh2", &shading) ==
+              QW_STATUS_OK,
+          "radial resolves");
+    check(shading.type == 3, "radial type");
+    check(shading.coords[5] == 100.0 && shading.coords[2] == 0.0,
+          "radial circles");
+    check(shading.extend[0] == 1 && shading.extend[1] == 0,
+          "radial extend");
+    check(shading.has_ramp == 1 && shading.c0[0] == 1.0 &&
+              shading.c0[1] == 1.0,
+          "radial start colour");
+    qw_pdf_view_scope_free(scope);
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -677,6 +710,7 @@ int main(void) {
     test_scoped_resources();
     test_annotations();
     test_shading();
+    test_radial_shading();
     test_budget();
     test_action_mapping();
     test_file_and_errors();
