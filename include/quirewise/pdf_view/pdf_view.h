@@ -87,6 +87,27 @@ typedef struct QwPdfViewPageText {
     size_t run_count;
 } QwPdfViewPageText;
 
+/* One image XObject on a page. */
+typedef struct QwPdfViewImage {
+    const char *name;          /* XObject name, e.g. "Im0" */
+    const char *media_type;    /* "image/jpeg", "image/jp2", "image/ccitt",
+                                * "image/jbig2", or "application/octet-stream"
+                                * for decoded raw samples */
+    uint32_t width;
+    uint32_t height;
+    int bits_per_component;
+    int color_components;      /* 1/3/4 when known, 0 otherwise */
+    int is_encoded;            /* payload is still in the image codec stream */
+    const uint8_t *data;       /* malloc-owned */
+    size_t size;
+} QwPdfViewImage;
+
+typedef struct QwPdfViewPageImages {
+    size_t struct_size;        /* sizeof(QwPdfViewPageImages) */
+    QwPdfViewImage *items;     /* malloc-owned */
+    size_t count;
+} QwPdfViewPageImages;
+
 /* What an embedder should do about a failure (R12 mapping). */
 typedef enum QwPdfViewAction {
     QW_PDF_VIEW_ACTION_NONE = 0,
@@ -160,6 +181,22 @@ QW_API QwStatus qw_pdf_view_page_text(const QwPdfViewDoc *doc, size_t index,
 
 /* Releases a snapshot. Resets the struct; NULL is accepted. */
 QW_API void qw_pdf_view_page_text_free(QwPdfViewPageText *text);
+
+/*
+ * Enumerates the image XObjects of page `index` (R4). Codec payloads
+ * (DCTDecode/JPXDecode/CCITTFaxDecode/JBIG2Decode) are returned still encoded,
+ * after any preceding general filters have been removed; images without an
+ * image codec filter are returned as decoded raw samples with
+ * media_type "application/octet-stream".
+ *
+ * The snapshot owns its strings and buffers: release it with
+ * qw_pdf_view_page_images_free(). Returns QW_STATUS_ERR_SECURITY while locked.
+ */
+QW_API QwStatus qw_pdf_view_page_images(const QwPdfViewDoc *doc, size_t index,
+                                        QwPdfViewPageImages *out_images);
+
+/* Releases an image snapshot. Resets the struct; NULL is accepted. */
+QW_API void qw_pdf_view_page_images_free(QwPdfViewPageImages *images);
 
 /* Maps a status to the action an embedder should take (R12). */
 QW_API QwPdfViewAction qw_pdf_view_status_action(QwStatus status);

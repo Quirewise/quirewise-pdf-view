@@ -273,11 +273,74 @@ static void test_action_mapping(void) {
           "xref code maps to repair");
 }
 
+
+static void test_image_blobs(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("image-dct-decode.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewPageImages images;
+    size_t i;
+    int saw_jpeg = 0;
+    int saw_gray = 0;
+
+    check(bytes != NULL, "image fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "image document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    memset(&images, 0, sizeof(images));
+    check(qw_pdf_view_page_images(doc, 0u, &images) == QW_STATUS_OK,
+          "page images enumerate");
+    check(images.count > 0u, "page has image blobs");
+    for (i = 0u; i < images.count; ++i) {
+        const QwPdfViewImage *image = &images.items[i];
+        check(image->name != NULL && image->media_type != NULL,
+              "image metadata present");
+        check(image->data != NULL && image->size > 0u, "image payload present");
+        check(image->width > 0u && image->height > 0u, "image dimensions");
+        if (strcmp(image->media_type, "image/jpeg") == 0) {
+            saw_jpeg = 1;
+            check(image->is_encoded == 1, "jpeg payload stays encoded");
+        }
+    }
+    qw_pdf_view_page_images_free(&images);
+    check(images.items == NULL && images.count == 0u,
+          "image free clears the snapshot");
+    qw_pdf_view_page_images_free(NULL);
+    qw_pdf_view_close(doc);
+
+    bytes = read_fixture("image-calgray.pdf", &size);
+    check(bytes != NULL, "raw image fixture present");
+    if (bytes == NULL) return;
+    doc = NULL;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "raw image document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    memset(&images, 0, sizeof(images));
+    check(qw_pdf_view_page_images(doc, 0u, &images) == QW_STATUS_OK,
+          "raw page images enumerate");
+    for (i = 0u; i < images.count; ++i) {
+        if (images.items[i].is_encoded == 0 &&
+            images.items[i].color_components == 1) {
+            saw_gray = 1;
+        }
+    }
+    check(saw_gray, "grayscale samples are decoded, not re-encoded");
+    qw_pdf_view_page_images_free(&images);
+    qw_pdf_view_close(doc);
+    (void)saw_jpeg;
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
     test_encryption();
     test_text_layer();
+    test_image_blobs();
     test_action_mapping();
     test_file_and_errors();
     if (failures != 0) {

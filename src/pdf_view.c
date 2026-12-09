@@ -467,6 +467,263 @@ void qw_pdf_view_page_text_free(QwPdfViewPageText *text) {
     memset(text, 0, sizeof(*text));
 }
 
+static const char *qw_pdf_view_image_media_type(const char *filter) {
+    if (filter == NULL) {
+        return "application/octet-stream";
+    }
+    if (strcmp(filter, "DCTDecode") == 0) {
+        return "image/jpeg";
+    }
+    if (strcmp(filter, "JPXDecode") == 0) {
+        return "image/jp2";
+    }
+    if (strcmp(filter, "CCITTFaxDecode") == 0) {
+        return "image/ccitt";
+    }
+    if (strcmp(filter, "JBIG2Decode") == 0) {
+        return "image/jbig2";
+    }
+    return NULL;
+}
+
+static int qw_pdf_view_is_image_codec(const char *filter) {
+    if (filter == NULL) return 0;
+    return strcmp(filter, "DCTDecode") == 0 ||
+           strcmp(filter, "JPXDecode") == 0 ||
+           strcmp(filter, "CCITTFaxDecode") == 0 ||
+           strcmp(filter, "JBIG2Decode") == 0;
+}
+
+static size_t qw_pdf_view_filter_count(QwPdfDocument *document,
+                                       QwPdfObj *filter_object) {
+    size_t count = 0u;
+
+    filter_object = qw_pdf_resolve(document, filter_object);
+    if (filter_object == NULL) {
+        return 0u;
+    }
+    if (filter_object->kind == QW_PDF_ARRAY) {
+        count = filter_object->value.array.count;
+    } else if (filter_object->kind == QW_PDF_NAME) {
+        count = 1u;
+    }
+    return count;
+}
+
+static QwPdfObj *qw_pdf_view_filter_at(QwPdfDocument *document,
+                                       QwPdfObj *filter_object, size_t index) {
+    filter_object = qw_pdf_resolve(document, filter_object);
+    if (filter_object == NULL) {
+        return NULL;
+    }
+    if (filter_object->kind == QW_PDF_ARRAY) {
+        return qw_pdf_array_get(document, filter_object, index);
+    }
+    return index == 0u ? filter_object : NULL;
+}
+
+static void qw_pdf_view_images_free_items(QwPdfViewImage *items,
+                                          size_t count) {
+    size_t i;
+
+    if (items == NULL) {
+        return;
+    }
+    for (i = 0u; i < count; ++i) {
+        free((void *)items[i].name);
+        free((void *)items[i].media_type);
+        free((void *)items[i].data);
+    }
+    free(items);
+}
+
+QwStatus qw_pdf_view_page_images(const QwPdfViewDoc *doc, size_t index,
+                                 QwPdfViewPageImages *out_images) {
+    const QwPdfPage *page;
+    QwPdfObj *resources;
+    QwPdfObj *xobjects;
+    QwPdfViewImage *items = NULL;
+    size_t capacity = 0u;
+    size_t count = 0u;
+    size_t i;
+
+    if (doc == NULL || out_images == NULL || doc->document == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    page = qw_pdf_page(doc->document, index);
+    if (page == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    memset(out_images, 0, sizeof(*out_images));
+    out_images->struct_size = sizeof(*out_images);
+
+    resources = qw_pdf_resolve(doc->document, page->resources);
+    if (resources == NULL || resources->kind != QW_PDF_DICT) {
+        return QW_STATUS_OK;
+    }
+    xobjects = qw_pdf_dict_get(doc->document, resources, "XObject");
+    xobjects = qw_pdf_resolve(doc->document, xobjects);
+    if (xobjects == NULL || xobjects->kind != QW_PDF_DICT) {
+        return QW_STATUS_OK;
+    }
+
+    for (i = 0u; i < xobjects->value.dict.count; ++i) {
+        QwPdfDictEntry *entry = &xobjects->value.dict.entries[i];
+        QwPdfObj *stream = qw_pdf_resolve(doc->document, entry->value);
+        QwPdfObj *subtype;
+        QwPdfObj *filter_object;
+        QwPdfObj *width_object;
+        QwPdfObj *height_object;
+        QwPdfObj *bits_object;
+        QwPdfObj *color_object;
+        const char *subtype_name;
+        const char *color_name;
+        const char *codec = NULL;
+        size_t filter_count;
+        size_t codec_index = 0u;
+        size_t general_filters = 0u;
+        QwBuffer buffer;
+        QwError error;
+        const uint8_t *payload = NULL;
+        size_t payload_size = 0u;
+        uint8_t *copy;
+        QwStatus status;
+
+        if (stream == NULL || stream->kind != QW_PDF_STREAM) {
+            continue;
+        }
+        subtype = qw_pdf_stream_dict_get(doc->document, stream, "Subtype");
+        subtype_name = qw_pdf_obj_name(doc->document, subtype);
+        if (subtype_name == NULL || strcmp(subtype_name, "Image") != 0) {
+            continue;
+        }
+
+        filter_object = qw_pdf_stream_dict_get(doc->document, stream, "Filter");
+        filter_count = qw_pdf_view_filter_count(doc->document, filter_object);
+        for (size_t f = 0u; f < filter_count; ++f) {
+            const char *name = qw_pdf_obj_name(
+                doc->document,
+                qw_pdf_view_filter_at(doc->document, filter_object, f));
+            if (qw_pdf_view_is_image_codec(name)) {
+                codec = qw_pdf_view_image_media_type(name);
+                codec_index = f;
+                break;
+            }
+        }
+        general_filters = codec != NULL ? codec_index : filter_count;
+
+        qw_error_clear(&error);
+        qw_buffer_init(&buffer);
+        if (codec != NULL && general_filters == 0u) {
+            payload = qw_pdf_stream_raw(doc->document, stream, &payload_size);
+            if (payload == NULL) {
+                payload_size = 0u;
+            }
+            status = QW_STATUS_OK;
+        } else if (codec != NULL) {
+            status = qw_pdf_stream_decode_partial(
+                doc->document, stream, general_filters, &buffer, &error);
+            payload = buffer.data;
+            payload_size = buffer.size;
+        } else {
+            status = qw_pdf_stream_decode(doc->document, stream, &buffer,
+                                          &error);
+            payload = buffer.data;
+            payload_size = buffer.size;
+        }
+        if (status != QW_STATUS_OK) {
+            qw_buffer_free(&buffer);
+            qw_pdf_view_images_free_items(items, count);
+            return status;
+        }
+        if (payload_size == 0u || payload == NULL) {
+            qw_buffer_free(&buffer);
+            continue;
+        }
+        if (count == capacity) {
+            size_t next = capacity == 0u ? 4u : capacity * 2u;
+            QwPdfViewImage *grown =
+                (QwPdfViewImage *)realloc(items, next * sizeof(*items));
+            if (grown == NULL) {
+                qw_buffer_free(&buffer);
+                qw_pdf_view_images_free_items(items, count);
+                return QW_STATUS_ERR_OUT_OF_MEMORY;
+            }
+            items = grown;
+            capacity = next;
+        }
+        copy = (uint8_t *)malloc(payload_size);
+        if (copy == NULL) {
+            qw_buffer_free(&buffer);
+            qw_pdf_view_images_free_items(items, count);
+            return QW_STATUS_ERR_OUT_OF_MEMORY;
+        }
+        memcpy(copy, payload, payload_size);
+        {
+            QwPdfViewImage *image = &items[count];
+            memset(image, 0, sizeof(*image));
+            image->name = qw_pdf_view_strdup(entry->key);
+            image->media_type = qw_pdf_view_strdup(
+                codec != NULL ? codec : "application/octet-stream");
+            image->is_encoded = codec != NULL ? 1 : 0;
+            width_object =
+                qw_pdf_stream_dict_get(doc->document, stream, "Width");
+            height_object =
+                qw_pdf_stream_dict_get(doc->document, stream, "Height");
+            bits_object =
+                qw_pdf_stream_dict_get(doc->document, stream, "BitsPerComponent");
+            color_object =
+                qw_pdf_stream_dict_get(doc->document, stream, "ColorSpace");
+            image->width = (uint32_t)qw_pdf_obj_int(doc->document, width_object,
+                                                    0);
+            image->height = (uint32_t)qw_pdf_obj_int(doc->document,
+                                                     height_object, 0);
+            image->bits_per_component =
+                (int)qw_pdf_obj_int(doc->document, bits_object, 8);
+            color_object = qw_pdf_resolve(doc->document, color_object);
+            if (color_object != NULL && color_object->kind == QW_PDF_ARRAY) {
+                color_object = qw_pdf_array_get(doc->document, color_object, 0u);
+            }
+            color_name = qw_pdf_obj_name(doc->document, color_object);
+            if (color_name != NULL) {
+                if (strcmp(color_name, "DeviceGray") == 0 ||
+                    strcmp(color_name, "CalGray") == 0) {
+                    image->color_components = 1;
+                } else if (strcmp(color_name, "DeviceRGB") == 0 ||
+                           strcmp(color_name, "CalRGB") == 0) {
+                    image->color_components = 3;
+                } else if (strcmp(color_name, "DeviceCMYK") == 0) {
+                    image->color_components = 4;
+                }
+            }
+            if (image->name == NULL || image->media_type == NULL) {
+                free(copy);
+                qw_buffer_free(&buffer);
+                qw_pdf_view_images_free_items(items, count);
+                return QW_STATUS_ERR_OUT_OF_MEMORY;
+            }
+            image->data = copy;
+            image->size = payload_size;
+            ++count;
+        }
+        qw_buffer_free(&buffer);
+    }
+    out_images->items = items;
+    out_images->count = count;
+    return QW_STATUS_OK;
+}
+
+void qw_pdf_view_page_images_free(QwPdfViewPageImages *images) {
+    if (images == NULL) {
+        return;
+    }
+    qw_pdf_view_images_free_items(images->items, images->count);
+    memset(images, 0, sizeof(*images));
+}
+
 QwPdfViewAction qw_pdf_view_status_action(QwStatus status) {
     switch (status) {
     case QW_STATUS_OK:
