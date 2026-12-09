@@ -186,10 +186,99 @@ static void test_file_and_errors(void) {
           "abi version");
 }
 
+
+static void test_text_layer(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("cff-text.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewPageText text;
+    char joined[256];
+    size_t joined_length = 0;
+    size_t i;
+    size_t last_line = 0;
+
+    check(bytes != NULL, "text fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "text document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    joined[0] = '\0';
+    memset(&text, 0, sizeof(text));
+    check(qw_pdf_view_page_text(doc, 0u, &text) == QW_STATUS_OK,
+          "page text extracts");
+    check(text.run_count > 0u, "page has runs");
+    for (i = 0u; i < text.run_count; ++i) {
+        const QwPdfViewRun *run = &text.runs[i];
+        check(run->bbox.x1 >= run->bbox.x0 && run->bbox.y1 >= run->bbox.y0,
+              "run bbox is ordered");
+        check(run->line_id <= i, "line ids are monotonically assigned");
+        if (i > 0u) {
+            check(text.runs[i - 1].line_id <= run->line_id,
+                  "line ids never go backwards");
+        }
+        last_line = run->line_id;
+        if (run->text != NULL) {
+            size_t length = strlen(run->text);
+            if (joined_length + length < sizeof(joined)) {
+                memcpy(joined + joined_length, run->text, length);
+                joined_length += length;
+                joined[joined_length] = '\0';
+            }
+        }
+    }
+    check(strstr(joined, "A") != NULL && strstr(joined, "B") != NULL,
+          "text content survives extraction");
+    (void)last_line;
+    qw_pdf_view_page_text_free(&text);
+    check(text.runs == NULL && text.run_count == 0u,
+          "free clears the snapshot");
+    qw_pdf_view_page_text_free(NULL);
+    check(qw_pdf_view_page_text(doc, 1u, &text) ==
+              QW_STATUS_ERR_INVALID_ARGUMENT,
+          "out-of-range page text rejected");
+    qw_pdf_view_close(doc);
+}
+
+static void test_action_mapping(void) {
+    QwError error;
+
+    check(qw_pdf_view_status_action(QW_STATUS_OK) == QW_PDF_VIEW_ACTION_NONE,
+          "ok maps to none");
+    check(qw_pdf_view_status_action(QW_STATUS_ERR_SECURITY) ==
+              QW_PDF_VIEW_ACTION_PROMPT_PASSWORD,
+          "security maps to password prompt");
+    check(qw_pdf_view_status_action(QW_STATUS_ERR_FORMAT) ==
+              QW_PDF_VIEW_ACTION_REPAIR,
+          "format maps to repair");
+    check(qw_pdf_view_status_action(QW_STATUS_ERR_OUT_OF_MEMORY) ==
+              QW_PDF_VIEW_ACTION_RETRY,
+          "out of memory maps to retry");
+    check(qw_pdf_view_status_action(QW_STATUS_ERR_UNSUPPORTED) ==
+              QW_PDF_VIEW_ACTION_REJECT,
+          "unsupported maps to reject");
+    check(qw_pdf_view_status_action(QW_STATUS_ERR_INTERNAL) ==
+              QW_PDF_VIEW_ACTION_FAIL,
+          "internal maps to fail");
+    check(qw_pdf_view_error_action(NULL) == QW_PDF_VIEW_ACTION_NONE,
+          "null error maps to none");
+    qw_error_clear(&error);
+    qw_error_set(&error, QW_STATUS_ERR_SECURITY, "pdf/wrong_password", "x");
+    check(qw_pdf_view_error_action(&error) ==
+              QW_PDF_VIEW_ACTION_PROMPT_PASSWORD,
+          "wrong-password code maps to password prompt");
+    qw_error_set(&error, QW_STATUS_ERR_FORMAT, "pdf/xref_corrupt", "x");
+    check(qw_pdf_view_error_action(&error) == QW_PDF_VIEW_ACTION_REPAIR,
+          "xref code maps to repair");
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
     test_encryption();
+    test_text_layer();
+    test_action_mapping();
     test_file_and_errors();
     if (failures != 0) {
         fprintf(stderr, "pdf_view_test: %d failure(s)\n", failures);

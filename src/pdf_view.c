@@ -327,6 +327,185 @@ QwStatus qw_pdf_view_page_info(const QwPdfViewDoc *doc, size_t index,
     return QW_STATUS_OK;
 }
 
+static char *qw_pdf_view_strdup(const char *text) {
+    size_t length;
+    char *copy;
+
+    if (text == NULL) {
+        return NULL;
+    }
+    length = strlen(text);
+    copy = (char *)malloc(length + 1u);
+    if (copy != NULL) {
+        memcpy(copy, text, length + 1u);
+    }
+    return copy;
+}
+
+static void qw_pdf_view_free_runs(QwPdfViewRun *runs, size_t count) {
+    size_t i;
+
+    if (runs == NULL) {
+        return;
+    }
+    for (i = 0u; i < count; ++i) {
+        free((void *)runs[i].text);
+        free((void *)runs[i].font_name);
+        free((void *)runs[i].image_media_type);
+    }
+    free(runs);
+}
+
+QwStatus qw_pdf_view_page_text(const QwPdfViewDoc *doc, size_t index,
+                               QwPdfViewPageText *out_text) {
+    const QwPdfPage *page;
+    QwPdfPageText page_text;
+    QwArena *arena;
+    QwStatus status;
+
+    if (doc == NULL || out_text == NULL || doc->document == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    page = qw_pdf_page(doc->document, index);
+    if (page == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    memset(out_text, 0, sizeof(*out_text));
+    out_text->struct_size = sizeof(*out_text);
+    arena = qw_arena_create(QW_PDF_VIEW_ARENA_BLOCK);
+    if (arena == NULL) {
+        return QW_STATUS_ERR_OUT_OF_MEMORY;
+    }
+    memset(&page_text, 0, sizeof(page_text));
+    status = qw_pdf_extract_text(doc->document, page, arena, &page_text, NULL);
+    if (status == QW_STATUS_OK && page_text.run_count > 0u) {
+        QwPdfViewRun *runs =
+            (QwPdfViewRun *)calloc(page_text.run_count, sizeof(QwPdfViewRun));
+        size_t i;
+        double line_y0 = 0.0;
+        double line_y1 = 0.0;
+        size_t line_id = 0u;
+        int have_line = 0;
+
+        if (runs == NULL) {
+            qw_arena_destroy(arena);
+            return QW_STATUS_ERR_OUT_OF_MEMORY;
+        }
+        for (i = 0u; i < page_text.run_count; ++i) {
+            const QwPdfTextRun *source = &page_text.runs[i];
+            QwPdfViewRun *run = &runs[i];
+
+            run->bbox.x0 = source->bbox.x0;
+            run->bbox.y0 = source->bbox.y0;
+            run->bbox.x1 = source->bbox.x1;
+            run->bbox.y1 = source->bbox.y1;
+            run->font_size = source->font_size;
+            run->color = source->color;
+            run->is_image = source->is_image;
+            run->image_width = source->image_width;
+            run->image_height = source->image_height;
+            run->text = qw_pdf_view_strdup(source->text);
+            run->font_name = qw_pdf_view_strdup(source->font_name);
+            run->image_media_type =
+                qw_pdf_view_strdup(source->image_media_type);
+            if ((source->text != NULL && run->text == NULL) ||
+                (source->font_name != NULL && run->font_name == NULL) ||
+                (source->image_media_type != NULL &&
+                 run->image_media_type == NULL)) {
+                qw_pdf_view_free_runs(runs, page_text.run_count);
+                qw_arena_destroy(arena);
+                return QW_STATUS_ERR_OUT_OF_MEMORY;
+            }
+
+            /* Visual-line grouping: a run joins the current line while its
+             * vertical span overlaps the line's span by more than half of the
+             * shorter height. */
+            if (!have_line) {
+                have_line = 1;
+                line_id = 0u;
+                line_y0 = run->bbox.y0;
+                line_y1 = run->bbox.y1;
+            } else {
+                double height = run->bbox.y1 - run->bbox.y0;
+                double line_height = line_y1 - line_y0;
+                double overlap_top =
+                    run->bbox.y1 < line_y1 ? run->bbox.y1 : line_y1;
+                double overlap_bottom =
+                    run->bbox.y0 > line_y0 ? run->bbox.y0 : line_y0;
+                double overlap = overlap_top - overlap_bottom;
+                double shorter = height < line_height ? height : line_height;
+
+                if (height <= 0.0) height = 1.0;
+                if (line_height <= 0.0) line_height = 1.0;
+                if (shorter <= 0.0) shorter = 1.0;
+                if (overlap > 0.5 * shorter) {
+                    if (run->bbox.y0 < line_y0) line_y0 = run->bbox.y0;
+                    if (run->bbox.y1 > line_y1) line_y1 = run->bbox.y1;
+                } else {
+                    ++line_id;
+                    line_y0 = run->bbox.y0;
+                    line_y1 = run->bbox.y1;
+                }
+            }
+            run->line_id = line_id;
+        }
+        out_text->runs = runs;
+        out_text->run_count = page_text.run_count;
+    }
+    qw_arena_destroy(arena);
+    return status;
+}
+
+void qw_pdf_view_page_text_free(QwPdfViewPageText *text) {
+    if (text == NULL) {
+        return;
+    }
+    qw_pdf_view_free_runs(text->runs, text->run_count);
+    memset(text, 0, sizeof(*text));
+}
+
+QwPdfViewAction qw_pdf_view_status_action(QwStatus status) {
+    switch (status) {
+    case QW_STATUS_OK:
+        return QW_PDF_VIEW_ACTION_NONE;
+    case QW_STATUS_ERR_INVALID_ARGUMENT:
+    case QW_STATUS_ERR_UNSUPPORTED:
+    case QW_STATUS_ERR_EMPTY:
+    case QW_STATUS_ERR_EXTERNAL_DECODER_REQUIRED:
+    case QW_STATUS_ERR_RESOURCE_LIMIT:
+        return QW_PDF_VIEW_ACTION_REJECT;
+    case QW_STATUS_ERR_OUT_OF_MEMORY:
+    case QW_STATUS_ERR_IO:
+    case QW_STATUS_ERR_CANCELLED:
+        return QW_PDF_VIEW_ACTION_RETRY;
+    case QW_STATUS_ERR_FORMAT:
+    case QW_STATUS_ERR_DECODE:
+        return QW_PDF_VIEW_ACTION_REPAIR;
+    case QW_STATUS_ERR_SECURITY:
+        return QW_PDF_VIEW_ACTION_PROMPT_PASSWORD;
+    case QW_STATUS_ERR_INTERNAL:
+    default:
+        return QW_PDF_VIEW_ACTION_FAIL;
+    }
+}
+
+QwPdfViewAction qw_pdf_view_error_action(const QwError *error) {
+    if (error == NULL) {
+        return QW_PDF_VIEW_ACTION_NONE;
+    }
+    if (error->status == QW_STATUS_OK) {
+        return QW_PDF_VIEW_ACTION_NONE;
+    }
+    if (strcmp(error->code, "pdf/wrong_password") == 0 ||
+        strcmp(error->code, "pdf/encrypted") == 0) {
+        return QW_PDF_VIEW_ACTION_PROMPT_PASSWORD;
+    }
+    return qw_pdf_view_status_action(error->status);
+}
+
 uint32_t qw_pdf_view_abi_version(void) {
     return QUIREWISE_PDF_VIEW_ABI_VERSION;
 }

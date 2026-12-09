@@ -66,6 +66,37 @@ typedef struct QwPdfViewPageInfo {
 /* Opaque document handle. */
 typedef struct QwPdfViewDoc QwPdfViewDoc;
 
+/* One positioned run on a page: text or an image placeholder. */
+typedef struct QwPdfViewRun {
+    QwPdfViewBox bbox;        /* default user space, points, y grows upward */
+    const char *text;         /* UTF-8, owned by the page text snapshot */
+    const char *font_name;    /* may be NULL */
+    double font_size;         /* points */
+    uint32_t color;           /* 0xAARRGGBB, 0 = default (black) */
+    size_t line_id;           /* runs sharing a visual line share this id */
+    int is_image;
+    const char *image_media_type; /* e.g. "image/png", may be NULL */
+    uint32_t image_width;
+    uint32_t image_height;
+} QwPdfViewRun;
+
+/* Snapshot of one page's runs. Release with qw_pdf_view_page_text_free(). */
+typedef struct QwPdfViewPageText {
+    size_t struct_size;       /* sizeof(QwPdfViewPageText) */
+    QwPdfViewRun *runs;       /* malloc-owned */
+    size_t run_count;
+} QwPdfViewPageText;
+
+/* What an embedder should do about a failure (R12 mapping). */
+typedef enum QwPdfViewAction {
+    QW_PDF_VIEW_ACTION_NONE = 0,
+    QW_PDF_VIEW_ACTION_RETRY = 1,           /* transient: I/O, memory, cancel */
+    QW_PDF_VIEW_ACTION_PROMPT_PASSWORD = 2, /* ask the user, then unlock */
+    QW_PDF_VIEW_ACTION_REPAIR = 3,          /* try repair_level 1/2 */
+    QW_PDF_VIEW_ACTION_REJECT = 4,          /* unsupported or out of budget */
+    QW_PDF_VIEW_ACTION_FAIL = 5             /* internal: report a bug */
+} QwPdfViewAction;
+
 /* Fills `options` with the defaults (no password, repair_level 0). */
 QW_API void qw_pdf_view_options_init(QwPdfViewOptions *options);
 
@@ -115,6 +146,26 @@ QW_API QwStatus qw_pdf_view_unlock(QwPdfViewDoc *doc, const char *password,
  */
 QW_API QwStatus qw_pdf_view_page_info(const QwPdfViewDoc *doc, size_t index,
                                       QwPdfViewPageInfo *out_info);
+
+/*
+ * Extracts the positioned runs of page `index` (text plus image placeholders).
+ * line_id groups runs that share a visual line; the grouping is a heuristic
+ * based on vertical overlap, not a full layout analysis.
+ *
+ * The snapshot owns its strings and array: release it with
+ * qw_pdf_view_page_text_free(). Returns QW_STATUS_ERR_SECURITY while locked.
+ */
+QW_API QwStatus qw_pdf_view_page_text(const QwPdfViewDoc *doc, size_t index,
+                                      QwPdfViewPageText *out_text);
+
+/* Releases a snapshot. Resets the struct; NULL is accepted. */
+QW_API void qw_pdf_view_page_text_free(QwPdfViewPageText *text);
+
+/* Maps a status to the action an embedder should take (R12). */
+QW_API QwPdfViewAction qw_pdf_view_status_action(QwStatus status);
+
+/* Maps a recorded error to an action; the error code refines the status. */
+QW_API QwPdfViewAction qw_pdf_view_error_action(const QwError *error);
 
 /* ABI version of the linked library. */
 QW_API uint32_t qw_pdf_view_abi_version(void);
