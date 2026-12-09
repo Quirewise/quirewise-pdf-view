@@ -1024,6 +1024,44 @@ static void test_labels_and_preferences(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_mesh_coons(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("mesh-coons.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewScope *scope = NULL;
+    QwPdfViewMesh mesh;
+
+    check(bytes != NULL, "coons fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "coons document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    check(qw_pdf_view_scope_page(doc, 0u, &scope) == QW_STATUS_OK,
+          "coons page scope");
+    memset(&mesh, 0, sizeof(mesh));
+    check(qw_pdf_view_mesh_in_scope(doc, scope, "M3", &mesh) ==
+              QW_STATUS_OK,
+          "coons resolves");
+    check(mesh.type == 6, "coons type");
+    check(mesh.vertex_count == 49u, "coons tessellation vertices");
+    check(mesh.triangle_count == 72u, "coons tessellation triangles");
+    if (mesh.triangle_count == 72u) {
+        check(mesh.vertices[0].x == 0.0 && mesh.vertices[0].y == 0.0,
+              "coons origin");
+        check(mesh.vertices[48].x == 30.0 && mesh.vertices[48].y == 30.0,
+              "coons far corner");
+        check(mesh.vertices[0].rgb[0] == 1.0 && mesh.vertices[0].rgb[1] == 0.0,
+              "coons TL red");
+        check(mesh.vertices[48].rgb[2] == 1.0, "coons BR blue");
+    }
+    qw_pdf_view_mesh_free(&mesh);
+    qw_pdf_view_scope_free(scope);
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -1045,6 +1083,7 @@ int main(void) {
     test_inline_images();
     test_mesh();
     test_mesh_lattice();
+    test_mesh_coons();
     test_outline_and_links();
     test_labels_and_preferences();
     test_budget();

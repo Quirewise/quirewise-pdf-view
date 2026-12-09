@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.19.0 - 2026-12-09
+
+- Coons patch meshes (ShadingType 6) are tessellated into the same vertex /
+  triangle tables: the 12 boundary control points are read clockwise, the
+  four interior points are derived from the Coons surface, corner colours are
+  interpolated bilinearly, and each patch is byte aligned after its colours.
+  ABI stays 17.
+
+
 ## 0.18.0 - 2026-12-09
 
 - Navigation extras: qw_pdf_view_page_labels() returns /PageLabels ranges
