@@ -1,0 +1,80 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      WORKSPACE_TOKEN: ${{ secrets.WORKSPACE_TOKEN }}
+      OWNER: ${{ github.repository_owner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: workspace/libraries/quirewise-pdf-view
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+
+      - name: Checkout workspace dependencies
+        run: |
+          set -euo pipefail
+          mkdir -p workspace/libraries
+          clone() {
+            repo="$1"
+            dest="workspace/libraries/$repo"
+            if [ -d "$dest" ]; then return 0; fi
+            if [ -n "${WORKSPACE_TOKEN:-}" ]; then
+              if git clone --depth 1 "https://x-access-token:${WORKSPACE_TOKEN}@github.com/${OWNER}/$repo.git" "$dest"; then
+                return 0
+              fi
+              rm -rf "$dest"
+            fi
+            attempt=1
+            while [ "$attempt" -le 3 ]; do
+              if git clone --depth 1 "https://github.com/${OWNER}/$repo.git" "$dest"; then
+                return 0
+              fi
+              rm -rf "$dest"
+              attempt=$((attempt + 1))
+              sleep $((attempt * 5))
+            done
+            echo "warning: cannot clone $repo; public CI will skip it" >&2
+            return 0
+          }
+          for repo in quirewise-types quirewise-core quirewise-deflate quirewise-lzma quirewise-crypto quirewise-charset quirewise-jbig2 quirewise-ccitt quirewise-jpeg quirewise-png quirewise-jp2 quirewise-bzip2 quirewise-pdf; do
+            clone "$repo"
+          done
+
+      - name: Configure quirewise-pdf-view
+        run: |
+          cmake -S "workspace/libraries/quirewise-pdf-view" -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DQUIREWISE_TYPES_SOURCE_DIR="$PWD/workspace/libraries/quirewise-types" \
+            -DQUIREWISE_CORE_SOURCE_DIR="$PWD/workspace/libraries/quirewise-core" \
+            -DQUIREWISE_DEFLATE_SOURCE_DIR="$PWD/workspace/libraries/quirewise-deflate" \
+            -DQUIREWISE_LZMA_SOURCE_DIR="$PWD/workspace/libraries/quirewise-lzma" \
+            -DQUIREWISE_CRYPTO_SOURCE_DIR="$PWD/workspace/libraries/quirewise-crypto" \
+            -DQUIREWISE_CHARSET_SOURCE_DIR="$PWD/workspace/libraries/quirewise-charset" \
+            -DQUIREWISE_JBIG2_SOURCE_DIR="$PWD/workspace/libraries/quirewise-jbig2" \
+            -DQUIREWISE_CCITT_SOURCE_DIR="$PWD/workspace/libraries/quirewise-ccitt" \
+            -DQUIREWISE_JPEG_SOURCE_DIR="$PWD/workspace/libraries/quirewise-jpeg" \
+            -DQUIREWISE_PNG_SOURCE_DIR="$PWD/workspace/libraries/quirewise-png" \
+            -DQUIREWISE_JP2_SOURCE_DIR="$PWD/workspace/libraries/quirewise-jp2" \
+            -DQUIREWISE_BZIP2_SOURCE_DIR="$PWD/workspace/libraries/quirewise-bzip2" \
+            -DQUIREWISE_PDF_SOURCE_DIR="$PWD/workspace/libraries/quirewise-pdf"
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

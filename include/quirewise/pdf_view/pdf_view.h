@@ -1,0 +1,126 @@
+#ifndef QUIREWISE_PDF_VIEW_PDF_VIEW_H
+#define QUIREWISE_PDF_VIEW_PDF_VIEW_H
+
+/*
+ * Quirewise::PdfView - the application-facing PDF handle layer.
+ *
+ * This package does not render. It exposes a stable handle over the PDF parser:
+ * document lifetime, page geometry, encryption state and the error contract that
+ * an embedder needs to drive a viewer or a renderer built on top of it.
+ *
+ * Threading: a document is immutable after open; a handle is not thread safe.
+ * Use one handle per thread.
+ *
+ * Binary transport: every buffer here is a C pointer and a length. There is no
+ * JSON or base64 step.
+ */
+
+#include "quirewise/core/core.h"
+#include "quirewise/types/status.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Bumped only for ABI-incompatible changes to the declarations below. */
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 1u
+
+/* Encryption state of an opened document (R7: three states, no ambiguity). */
+typedef enum QwPdfViewLockState {
+    QW_PDF_VIEW_UNLOCKED = 0,
+    QW_PDF_VIEW_LOCKED = 1,        /* encrypted, no usable password yet */
+    QW_PDF_VIEW_WRONG_PASSWORD = 2 /* the last unlock attempt was rejected */
+} QwPdfViewLockState;
+
+/* A page boundary in default user space (points, before /UserUnit scaling). */
+typedef struct QwPdfViewBox {
+    double x0;
+    double y0;
+    double x1;
+    double y1;
+} QwPdfViewBox;
+
+typedef struct QwPdfViewOptions {
+    size_t struct_size;      /* sizeof(QwPdfViewOptions) */
+    const char *password;    /* NULL when the document is not encrypted */
+    int repair_level;        /* 0 (none), 1 (xref rebuild), 2 (salvage) */
+    QwLimits limits;         /* zero fields take the frozen defaults */
+} QwPdfViewOptions;
+
+/* Geometry of one page. Width/height are the rotated CropBox size in points. */
+typedef struct QwPdfViewPageInfo {
+    size_t struct_size;      /* sizeof(QwPdfViewPageInfo) */
+    size_t index;            /* 0-based */
+    QwPdfViewBox media_box;
+    QwPdfViewBox crop_box;   /* equals media_box when the page has no CropBox */
+    int has_crop_box;
+    int rotation;            /* normalized to 0, 90, 180 or 270 */
+    double width;            /* CropBox width after rotation */
+    double height;           /* CropBox height after rotation */
+    double user_unit;        /* /UserUnit, 1.0 by default */
+} QwPdfViewPageInfo;
+
+/* Opaque document handle. */
+typedef struct QwPdfViewDoc QwPdfViewDoc;
+
+/* Fills `options` with the defaults (no password, repair_level 0). */
+QW_API void qw_pdf_view_options_init(QwPdfViewOptions *options);
+
+/*
+ * Opens a PDF from memory. The bytes are copied into the handle arena, so the
+ * caller may release its buffer as soon as the call returns.
+ *
+ * An encrypted document opens successfully with lock state LOCKED: callers use
+ * qw_pdf_view_unlock() to supply the password. Only structurally broken input
+ * fails here.
+ */
+QW_API QwStatus qw_pdf_view_open_memory(const void *data, size_t size,
+                                        const QwPdfViewOptions *options,
+                                        QwPdfViewDoc **out_doc,
+                                        QwError *error);
+
+/* Opens a PDF from a UTF-8 path. Same contract as open_memory. */
+QW_API QwStatus qw_pdf_view_open_file(const char *utf8_path,
+                                      const QwPdfViewOptions *options,
+                                      QwPdfViewDoc **out_doc, QwError *error);
+
+/* Releases the handle. NULL is accepted. */
+QW_API void qw_pdf_view_close(QwPdfViewDoc *doc);
+
+/* Last error recorded on the handle; never NULL while the handle is open. */
+QW_API const QwError *qw_pdf_view_last_error(const QwPdfViewDoc *doc);
+
+/* Number of pages, or 0 when the page tree could not be indexed. */
+QW_API size_t qw_pdf_view_page_count(const QwPdfViewDoc *doc);
+
+/* Current encryption state. */
+QW_API QwPdfViewLockState qw_pdf_view_lock_state(const QwPdfViewDoc *doc);
+
+/*
+ * Reopens the document with `password`. Returns QW_STATUS_OK and leaves the
+ * state UNLOCKED when the password is accepted; returns
+ * QW_STATUS_ERR_SECURITY and sets WRONG_PASSWORD otherwise. The handle stays
+ * usable in both cases.
+ */
+QW_API QwStatus qw_pdf_view_unlock(QwPdfViewDoc *doc, const char *password,
+                                   QwError *error);
+
+/*
+ * Fills the geometry of page `index`. Returns QW_STATUS_ERR_SECURITY while the
+ * document is locked, QW_STATUS_ERR_INVALID_ARGUMENT for an out-of-range index
+ * or a bad out pointer, and QW_STATUS_OK on success.
+ */
+QW_API QwStatus qw_pdf_view_page_info(const QwPdfViewDoc *doc, size_t index,
+                                      QwPdfViewPageInfo *out_info);
+
+/* ABI version of the linked library. */
+QW_API uint32_t qw_pdf_view_abi_version(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* QUIREWISE_PDF_VIEW_PDF_VIEW_H */

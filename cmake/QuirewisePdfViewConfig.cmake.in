@@ -1,0 +1,10 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(QuirewiseTypes CONFIG)
+find_dependency(QuirewiseCore CONFIG)
+find_dependency(QuirewisePdf CONFIG)
+
+include("${CMAKE_CURRENT_LIST_DIR}/QuirewisePdfViewTargets.cmake")
+
+check_required_components(QuirewisePdfView)

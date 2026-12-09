@@ -1,0 +1,35 @@
+# quirewise-pdf-view
+
+应用层 PDF 句柄层（M0 骨架）。它不做渲染，只把 **quirewise-pdf** 的解析结果变成
+一个可持有、可解锁、可查询的稳定句柄：
+
+- `QwPdfViewDoc`：打开（内存/文件）、关闭、错误契约；
+- `QwPdfViewPageInfo`：MediaBox / CropBox / Rotate / UserUnit，旋转后的
+  width/height（点）；
+- 加密三态：`UNLOCKED` / `LOCKED` / `WRONG_PASSWORD`，`qw_pdf_view_unlock()`
+  在不销毁句柄的前提下重新打开；
+- 所有可失败入口返回 `QwStatus`，错误经 `QwError` 暴露；二进制数据只走
+  指针 + 长度。
+
+## 依赖方向
+
+```
+quirewise-types ← quirewise-core ← quirewise-pdf ← quirewise-pdf-view
+```
+
+`quirewise-pdf` 的解析器契约以 `quirewise/pdf/internal/pdf_internal.h` 安装；
+该头文件是内部 ABI，不承诺稳定，随解析器一起演进。
+
+## 构建
+
+```cmake
+add_subdirectory(quirewise-pdf-view)
+target_link_libraries(app PRIVATE Quirewise::PdfView)
+```
+
+或安装后用 `find_package(QuirewisePdfView CONFIG REQUIRED)`。
+
+## 状态
+
+M0 骨架：句柄、page_info、加密三态、错误与预算字段。显示列表、blob/字体描述、
+outline/link、字符 quad/line_id 在后续里程碑加入。
