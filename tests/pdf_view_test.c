@@ -630,6 +630,40 @@ static void test_annotations(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_shading(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("shading-axial.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewScope *scope = NULL;
+    QwPdfViewShading shading;
+
+    check(bytes != NULL, "shading fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "shading document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    check(qw_pdf_view_scope_page(doc, 0u, &scope) == QW_STATUS_OK,
+          "shading page scope");
+    memset(&shading, 0, sizeof(shading));
+    check(qw_pdf_view_shading_in_scope(doc, scope, "Sh1", &shading) ==
+              QW_STATUS_OK,
+          "shading resolves");
+    check(shading.type == 2, "axial type");
+    check(shading.coords[2] == 100.0, "axial coords");
+    check(shading.extend[0] == 1 && shading.extend[1] == 1, "extend flags");
+    check(shading.has_ramp == 1, "exponential ramp");
+    check(shading.c0[0] == 1.0 && shading.c0[2] == 0.0, "start colour");
+    check(shading.c1[2] == 1.0 && shading.exponent == 1.0, "end/exponent");
+    check(qw_pdf_view_shading_in_scope(doc, scope, "Nope", &shading) ==
+              QW_STATUS_ERR_UNSUPPORTED,
+          "unknown shading");
+    qw_pdf_view_scope_free(scope);
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -642,6 +676,7 @@ int main(void) {
     test_form_xobjects();
     test_scoped_resources();
     test_annotations();
+    test_shading();
     test_budget();
     test_action_mapping();
     test_file_and_errors();

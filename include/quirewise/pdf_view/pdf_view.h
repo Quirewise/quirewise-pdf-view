@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 8u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 9u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -246,6 +246,25 @@ QW_API QwStatus qw_pdf_view_page_annotations(
 /* Releases an annotation snapshot. Resets the struct; NULL is accepted. */
 QW_API void qw_pdf_view_page_annotations_free(
     QwPdfViewPageAnnotations *annotations);
+
+/* A shading resource reduced to what the display list can express.
+ * v1 understands axial shadings (type 2) with an exponential function (type 2):
+ * a linear ramp between two RGB colours. Everything else sets has_ramp = 0. */
+typedef struct QwPdfViewShading {
+    int type;             /* PDF /ShadingType (2 = axial) */
+    double coords[4];     /* x0 y0 x1 y1 in shading space */
+    int extend[2];        /* /Extend flags */
+    double c0[3];         /* start colour, 0..1 RGB */
+    double c1[3];         /* end colour, 0..1 RGB */
+    double exponent;      /* /N of the type 2 function */
+    int has_ramp;         /* 1 when c0/c1/exponent are filled */
+} QwPdfViewShading;
+
+/* Resolves the shading named `name` in the scope's /Shading dictionary. */
+QW_API QwStatus qw_pdf_view_shading_in_scope(const QwPdfViewDoc *doc,
+                                             const QwPdfViewScope *scope,
+                                             const char *name,
+                                             QwPdfViewShading *out_shading);
 
 /* What an embedder should do about a failure (R12 mapping). */
 typedef enum QwPdfViewAction {

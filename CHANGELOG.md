@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0 - 2026-12-09
+
+- `qw_pdf_view_shading_in_scope()` resolves a /Shading entry in the active
+  scope and exposes the axial (type 2) case with an exponential function
+  (type 2): coordinates, extend flags, RGB endpoints and /N (ABI 9).
+  Unsupported shading kinds report has_ramp = 0 instead of failing.
+
+
 ## 0.8.0 - 2026-12-09
 
 - Resource scopes replace the form-name variants: qw_pdf_view_scope_page(),

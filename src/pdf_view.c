@@ -1869,6 +1869,140 @@ QwStatus qw_pdf_view_image_in_scope(const QwPdfViewDoc *doc,
     return QW_STATUS_ERR_UNSUPPORTED;
 }
 
+
+static void qw_pdf_view_shading_colour(QwPdfDocument *document, QwPdfObj *array,
+                                       const double fallback,
+                                       double out_rgb[3]) {
+    size_t count = 0u;
+    size_t i;
+    double components[4] = {fallback, fallback, fallback, 0.0};
+
+    array = qw_pdf_resolve(document, array);
+    if (array != NULL && array->kind == QW_PDF_ARRAY) {
+        count = array->value.array.count;
+        if (count > 4u) {
+            count = 4u;
+        }
+        for (i = 0u; i < count; ++i) {
+            components[i] = qw_pdf_obj_number(
+                document, qw_pdf_array_get(document, array, i), fallback);
+        }
+    }
+    if (count == 1u) {
+        out_rgb[0] = components[0];
+        out_rgb[1] = components[0];
+        out_rgb[2] = components[0];
+    } else if (count == 3u) {
+        out_rgb[0] = components[0];
+        out_rgb[1] = components[1];
+        out_rgb[2] = components[2];
+    } else if (count == 4u) {
+        out_rgb[0] = (1.0 - components[0]) * (1.0 - components[3]);
+        out_rgb[1] = (1.0 - components[1]) * (1.0 - components[3]);
+        out_rgb[2] = (1.0 - components[2]) * (1.0 - components[3]);
+    } else {
+        out_rgb[0] = fallback;
+        out_rgb[1] = fallback;
+        out_rgb[2] = fallback;
+    }
+    for (i = 0u; i < 3u; ++i) {
+        if (out_rgb[i] < 0.0) out_rgb[i] = 0.0;
+        if (out_rgb[i] > 1.0) out_rgb[i] = 1.0;
+    }
+}
+
+QwStatus qw_pdf_view_shading_in_scope(const QwPdfViewDoc *doc,
+                                      const QwPdfViewScope *scope,
+                                      const char *name,
+                                      QwPdfViewShading *out_shading) {
+    QwPdfObj *resources;
+    QwPdfObj *shadings;
+    QwPdfObj *shading;
+    QwPdfObj *coords;
+    QwPdfObj *extend;
+    QwPdfObj *function;
+    size_t i;
+
+    if (doc == NULL || doc->document == NULL || scope == NULL ||
+        name == NULL || out_shading == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    if (scope->doc != doc) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    resources = scope->resources;
+    if (resources == NULL || resources->kind != QW_PDF_DICT) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    shadings = qw_pdf_resolve(doc->document,
+                              qw_pdf_dict_get(doc->document, resources,
+                                              "Shading"));
+    if (shadings == NULL || shadings->kind != QW_PDF_DICT) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    shading = NULL;
+    for (i = 0u; i < shadings->value.dict.count; ++i) {
+        if (strcmp(shadings->value.dict.entries[i].key, name) == 0) {
+            shading = qw_pdf_resolve(doc->document,
+                                     shadings->value.dict.entries[i].value);
+            break;
+        }
+    }
+    if (shading == NULL || shading->kind != QW_PDF_DICT) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    memset(out_shading, 0, sizeof(*out_shading));
+    out_shading->type = (int)qw_pdf_obj_int(
+        doc->document, qw_pdf_dict_get(doc->document, shading, "ShadingType"),
+        0);
+    coords = qw_pdf_resolve(doc->document,
+                            qw_pdf_dict_get(doc->document, shading, "Coords"));
+    if (coords != NULL && coords->kind == QW_PDF_ARRAY &&
+        coords->value.array.count >= 4u) {
+        for (i = 0u; i < 4u; ++i) {
+            out_shading->coords[i] = qw_pdf_obj_number(
+                doc->document, qw_pdf_array_get(doc->document, coords, i),
+                0.0);
+        }
+    }
+    extend = qw_pdf_resolve(doc->document,
+                            qw_pdf_dict_get(doc->document, shading, "Extend"));
+    if (extend != NULL && extend->kind == QW_PDF_ARRAY &&
+        extend->value.array.count == 2u) {
+        size_t e;
+        for (e = 0u; e < 2u; ++e) {
+            QwPdfObj *flag = qw_pdf_resolve(
+                doc->document, qw_pdf_array_get(doc->document, extend, e));
+            out_shading->extend[e] =
+                flag != NULL && flag->kind == QW_PDF_BOOL &&
+                flag->value.boolean != 0;
+        }
+    }
+    function = qw_pdf_resolve(doc->document,
+                              qw_pdf_dict_get(doc->document, shading,
+                                              "Function"));
+    if (function != NULL && function->kind == QW_PDF_DICT &&
+        (int)qw_pdf_obj_int(doc->document,
+                            qw_pdf_dict_get(doc->document, function,
+                                            "FunctionType"), 0) == 2) {
+        out_shading->exponent = qw_pdf_obj_number(
+            doc->document, qw_pdf_dict_get(doc->document, function, "N"), 1.0);
+        qw_pdf_view_shading_colour(
+            doc->document,
+            qw_pdf_dict_get(doc->document, function, "C0"), 0.0,
+            out_shading->c0);
+        qw_pdf_view_shading_colour(
+            doc->document,
+            qw_pdf_dict_get(doc->document, function, "C1"), 1.0,
+            out_shading->c1);
+        out_shading->has_ramp = 1;
+    }
+    return QW_STATUS_OK;
+}
+
 QwPdfViewAction qw_pdf_view_status_action(QwStatus status) {
     switch (status) {
     case QW_STATUS_OK:
