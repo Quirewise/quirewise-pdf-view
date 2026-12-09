@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 6u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 7u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -194,6 +194,37 @@ QW_API QwStatus qw_pdf_view_xobject_image(const QwPdfViewDoc *doc,
 
 /* Releases an entry returned by qw_pdf_view_xobject_image(). */
 QW_API void qw_pdf_view_image_free(QwPdfViewImage *image);
+
+/* One page annotation, with its normal appearance stream when present. */
+typedef struct QwPdfViewAnnotation {
+    const char *subtype;      /* /Subtype, e.g. "Square", "Widget" */
+    QwPdfViewBox rect;        /* /Rect in default user space */
+    int has_appearance;       /* /AP /N was a stream (or a state stream) */
+    const uint8_t *appearance; /* borrowed decoded stream, valid until close */
+    size_t appearance_size;
+    QwPdfViewBox appearance_bbox; /* /BBox of the appearance, zeroes if absent */
+    int has_matrix;
+    QwPdfViewMatrix matrix;   /* /Matrix of the appearance */
+} QwPdfViewAnnotation;
+
+typedef struct QwPdfViewPageAnnotations {
+    size_t struct_size;       /* sizeof(QwPdfViewPageAnnotations) */
+    QwPdfViewAnnotation *items; /* malloc-owned */
+    size_t count;
+} QwPdfViewPageAnnotations;
+
+/*
+ * Enumerates /Annots of page `index`. Only the normal appearance (/AP /N) is
+ * resolved; a state dictionary picks /AS (or its first entry). Release with
+ * qw_pdf_view_page_annotations_free().
+ */
+QW_API QwStatus qw_pdf_view_page_annotations(
+    const QwPdfViewDoc *doc, size_t index,
+    QwPdfViewPageAnnotations *out_annotations);
+
+/* Releases an annotation snapshot. Resets the struct; NULL is accepted. */
+QW_API void qw_pdf_view_page_annotations_free(
+    QwPdfViewPageAnnotations *annotations);
 
 /* What an embedder should do about a failure (R12 mapping). */
 typedef enum QwPdfViewAction {

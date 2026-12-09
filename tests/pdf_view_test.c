@@ -581,6 +581,40 @@ static void test_scoped_resources(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_annotations(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("annot-square.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewPageAnnotations annots;
+
+    check(bytes != NULL, "annot fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "annot document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    memset(&annots, 0, sizeof(annots));
+    check(qw_pdf_view_page_annotations(doc, 0u, &annots) == QW_STATUS_OK,
+          "annotations enumerate");
+    check(annots.count == 1u, "one annotation");
+    if (annots.count == 1u) {
+        const QwPdfViewAnnotation *a = &annots.items[0];
+        check(a->subtype != NULL && strcmp(a->subtype, "Square") == 0,
+              "annotation subtype");
+        check(a->rect.x0 == 50.0 && a->rect.y1 == 100.0, "annotation rect");
+        check(a->has_appearance == 1, "appearance present");
+        check(a->appearance != NULL && a->appearance_size > 4u,
+              "appearance decoded");
+        check(a->appearance_bbox.x1 == 10.0 && a->appearance_bbox.y1 == 10.0,
+              "appearance bbox");
+    }
+    qw_pdf_view_page_annotations_free(&annots);
+    check(annots.items == NULL && annots.count == 0u, "annot free clears");
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -592,6 +626,7 @@ int main(void) {
     test_text_width();
     test_form_xobjects();
     test_scoped_resources();
+    test_annotations();
     test_budget();
     test_action_mapping();
     test_file_and_errors();

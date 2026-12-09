@@ -1507,6 +1507,196 @@ QwStatus qw_pdf_view_xobject_image(const QwPdfViewDoc *doc, size_t index,
     return QW_STATUS_ERR_UNSUPPORTED;
 }
 
+
+static QwPdfObj *qw_pdf_view_annotation_appearance(QwPdfDocument *document,
+                                                   QwPdfObj *annotation) {
+    QwPdfObj *ap = qw_pdf_resolve(
+        document, qw_pdf_dict_get(document, annotation, "AP"));
+    QwPdfObj *normal;
+    if (ap == NULL || ap->kind != QW_PDF_DICT) {
+        return NULL;
+    }
+    normal = qw_pdf_resolve(document, qw_pdf_dict_get(document, ap, "N"));
+    if (normal == NULL) {
+        return NULL;
+    }
+    if (normal->kind == QW_PDF_STREAM) {
+        return normal;
+    }
+    if (normal->kind == QW_PDF_DICT) {
+        const char *state = qw_pdf_obj_name(
+            document, qw_pdf_dict_get(document, annotation, "AS"));
+        if (state != NULL) {
+            size_t i;
+            for (i = 0u; i < normal->value.dict.count; ++i) {
+                if (strcmp(normal->value.dict.entries[i].key, state) == 0) {
+                    return qw_pdf_resolve(
+                        document, normal->value.dict.entries[i].value);
+                }
+            }
+        }
+        if (normal->value.dict.count > 0u) {
+            return qw_pdf_resolve(
+                document, normal->value.dict.entries[0].value);
+        }
+    }
+    return NULL;
+}
+
+QwStatus qw_pdf_view_page_annotations(const QwPdfViewDoc *doc, size_t index,
+                                      QwPdfViewPageAnnotations *out_annotations) {
+    const QwPdfPage *page;
+    QwPdfObj *annots;
+    QwPdfViewAnnotation *items = NULL;
+    size_t count = 0u;
+    size_t i;
+
+    if (doc == NULL || out_annotations == NULL || doc->document == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    page = qw_pdf_page(doc->document, index);
+    if (page == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    memset(out_annotations, 0, sizeof(*out_annotations));
+    out_annotations->struct_size = sizeof(*out_annotations);
+    annots = qw_pdf_resolve(doc->document,
+                            qw_pdf_dict_get(doc->document, page->dict,
+                                            "Annots"));
+    if (annots == NULL || annots->kind != QW_PDF_ARRAY ||
+        annots->value.array.count == 0u) {
+        return QW_STATUS_OK;
+    }
+    items = (QwPdfViewAnnotation *)calloc(annots->value.array.count,
+                                          sizeof(QwPdfViewAnnotation));
+    if (items == NULL) {
+        return QW_STATUS_ERR_OUT_OF_MEMORY;
+    }
+    for (i = 0u; i < annots->value.array.count; ++i) {
+        QwPdfObj *annotation = qw_pdf_resolve(
+            doc->document, qw_pdf_array_get(doc->document, annots, i));
+        QwPdfObj *rect;
+        QwPdfObj *appearance;
+        QwPdfViewAnnotation *item = &items[count];
+
+        if (annotation == NULL || annotation->kind != QW_PDF_DICT) {
+            continue;
+        }
+        memset(item, 0, sizeof(*item));
+        item->subtype = qw_pdf_view_strdup(qw_pdf_obj_name(
+            doc->document, qw_pdf_dict_get(doc->document, annotation,
+                                           "Subtype")));
+        rect = qw_pdf_resolve(doc->document,
+                              qw_pdf_dict_get(doc->document, annotation,
+                                              "Rect"));
+        if (rect != NULL && rect->kind == QW_PDF_ARRAY &&
+            rect->value.array.count == 4u) {
+            item->rect.x0 = qw_pdf_obj_number(
+                doc->document, qw_pdf_array_get(doc->document, rect, 0u), 0.0);
+            item->rect.y0 = qw_pdf_obj_number(
+                doc->document, qw_pdf_array_get(doc->document, rect, 1u), 0.0);
+            item->rect.x1 = qw_pdf_obj_number(
+                doc->document, qw_pdf_array_get(doc->document, rect, 2u), 0.0);
+            item->rect.y1 = qw_pdf_obj_number(
+                doc->document, qw_pdf_array_get(doc->document, rect, 3u), 0.0);
+        }
+        appearance = qw_pdf_view_annotation_appearance(doc->document,
+                                                       annotation);
+        if (appearance != NULL && appearance->kind == QW_PDF_STREAM) {
+            QwBuffer buffer;
+            QwError error;
+            uint8_t *copy;
+            QwPdfObj *bbox;
+            QwPdfObj *matrix;
+
+            qw_error_clear(&error);
+            qw_buffer_init(&buffer);
+            if (qw_pdf_stream_decode(doc->document, appearance, &buffer,
+                                     &error) == QW_STATUS_OK) {
+                copy = (uint8_t *)qw_arena_alloc(
+                    doc->arena, buffer.size == 0u ? 1u : buffer.size, 1);
+                if (copy == NULL) {
+                    qw_buffer_free(&buffer);
+                    qw_pdf_view_page_annotations_free(out_annotations);
+                    free(items);
+                    return QW_STATUS_ERR_OUT_OF_MEMORY;
+                }
+                if (buffer.size > 0u) {
+                    memcpy(copy, buffer.data, buffer.size);
+                }
+                item->has_appearance = 1;
+                item->appearance = copy;
+                item->appearance_size = buffer.size;
+                bbox = qw_pdf_resolve(
+                    doc->document, qw_pdf_stream_dict_get(
+                                       doc->document, appearance, "BBox"));
+                if (bbox != NULL && bbox->kind == QW_PDF_ARRAY &&
+                    bbox->value.array.count == 4u) {
+                    item->appearance_bbox.x0 = qw_pdf_obj_number(
+                        doc->document,
+                        qw_pdf_array_get(doc->document, bbox, 0u), 0.0);
+                    item->appearance_bbox.y0 = qw_pdf_obj_number(
+                        doc->document,
+                        qw_pdf_array_get(doc->document, bbox, 1u), 0.0);
+                    item->appearance_bbox.x1 = qw_pdf_obj_number(
+                        doc->document,
+                        qw_pdf_array_get(doc->document, bbox, 2u), 0.0);
+                    item->appearance_bbox.y1 = qw_pdf_obj_number(
+                        doc->document,
+                        qw_pdf_array_get(doc->document, bbox, 3u), 0.0);
+                }
+                matrix = qw_pdf_resolve(
+                    doc->document, qw_pdf_stream_dict_get(
+                                       doc->document, appearance, "Matrix"));
+                if (matrix != NULL && matrix->kind == QW_PDF_ARRAY &&
+                    matrix->value.array.count == 6u) {
+                    item->has_matrix = 1;
+                    item->matrix.a = qw_pdf_obj_number(
+                        doc->document,
+                        qw_pdf_array_get(doc->document, matrix, 0u), 1.0);
+                    item->matrix.b = qw_pdf_obj_number(
+                        doc->document,
+                        qw_pdf_array_get(doc->document, matrix, 1u), 0.0);
+                    item->matrix.c = qw_pdf_obj_number(
+                        doc->document,
+                        qw_pdf_array_get(doc->document, matrix, 2u), 0.0);
+                    item->matrix.d = qw_pdf_obj_number(
+                        doc->document,
+                        qw_pdf_array_get(doc->document, matrix, 3u), 1.0);
+                    item->matrix.e = qw_pdf_obj_number(
+                        doc->document,
+                        qw_pdf_array_get(doc->document, matrix, 4u), 0.0);
+                    item->matrix.f = qw_pdf_obj_number(
+                        doc->document,
+                        qw_pdf_array_get(doc->document, matrix, 5u), 0.0);
+                }
+            }
+            qw_buffer_free(&buffer);
+        }
+        ++count;
+    }
+    out_annotations->items = items;
+    out_annotations->count = count;
+    return QW_STATUS_OK;
+}
+
+void qw_pdf_view_page_annotations_free(
+    QwPdfViewPageAnnotations *annotations) {
+    size_t i;
+
+    if (annotations == NULL) {
+        return;
+    }
+    for (i = 0u; i < annotations->count; ++i) {
+        free((void *)annotations->items[i].subtype);
+    }
+    free(annotations->items);
+    memset(annotations, 0, sizeof(*annotations));
+}
+
 QwPdfViewAction qw_pdf_view_status_action(QwStatus status) {
     switch (status) {
     case QW_STATUS_OK:

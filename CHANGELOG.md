@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0 - 2026-12-09
+
+- `qw_pdf_view_page_annotations()` lists /Annots with subtype, /Rect and the
+  decoded normal appearance (/AP /N stream, or the /AS state stream), its
+  /BBox and /Matrix (ABI 7).
+
+
 ## 0.6.0 - 2026-12-09
 
 - Scoped resource lookups: `qw_pdf_view_text_width_scoped()` resolves the
