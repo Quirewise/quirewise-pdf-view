@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 12u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 13u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -263,7 +263,8 @@ typedef struct QwPdfViewShading {
     int has_ramp;         /* 1 when a usable ramp is available */
     /* Piecewise ramp; a type 2 function yields two stops, a type 3 stitching
      * function yields stops at every segment boundary (duplicate t values
-     * encode hard transitions). Only linear sub-functions (/N == 1) are used. */
+     * encode hard transitions), and a sampled (type 0) function is flattened
+     * to at most 16 stops. Only linear sub-functions (/N == 1) are used. */
     int stop_count;
     double stop_t[QW_PDF_VIEW_MAX_STOPS];
     double stop_rgb[QW_PDF_VIEW_MAX_STOPS][3];

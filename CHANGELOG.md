@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.0 - 2026-12-09
+
+- Sampled functions (FunctionType 0) are flattened into the shading ramp:
+  /Size, /Domain, /Range, /Decode and 8/16-bit samples are honoured, and at
+  most 16 stops are kept by even stride. Other bit depths report
+  has_ramp = 0. ABI 13.
+
+
 ## 0.12.0 - 2026-12-09
 
 - Shading ramps become explicit: every supported shading carries up to 16
