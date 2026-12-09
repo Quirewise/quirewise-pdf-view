@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 3u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 4u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -253,6 +253,18 @@ QW_API QwPdfViewAction qw_pdf_view_status_action(QwStatus status);
 
 /* Maps a recorded error to an action; the error code refines the status. */
 QW_API QwPdfViewAction qw_pdf_view_error_action(const QwError *error);
+
+/*
+ * Measured advance of `bytes` in font resource `font_name` (the /Font key used
+ * by Tf, e.g. "F1"), in text space points. Simple fonts use /Widths plus
+ * MissingWidth; Type0 fonts use /W with /DW. Unknown codes fall back to half an
+ * em. `out_width` receives the advance; returns ERR_SECURITY while locked and
+ * ERR_UNSUPPORTED when the font resource cannot be resolved.
+ */
+QW_API QwStatus qw_pdf_view_text_width(const QwPdfViewDoc *doc, size_t index,
+                                       const char *font_name, double font_size,
+                                       const uint8_t *bytes, size_t length,
+                                       double *out_width);
 
 /* ABI version of the linked library. */
 QW_API uint32_t qw_pdf_view_abi_version(void);

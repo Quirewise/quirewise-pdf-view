@@ -1035,6 +1035,161 @@ QwStatus qw_pdf_view_page_content(const QwPdfViewDoc *doc, size_t index,
     return QW_STATUS_OK;
 }
 
+
+static QwPdfObj *qw_pdf_view_font_resource(QwPdfDocument *document,
+                                           const QwPdfPage *page,
+                                           const char *font_name) {
+    QwPdfObj *resources = qw_pdf_resolve(document, page->resources);
+    QwPdfObj *fonts;
+    size_t i;
+
+    if (resources == NULL || resources->kind != QW_PDF_DICT) {
+        return NULL;
+    }
+    fonts = qw_pdf_resolve(document, qw_pdf_dict_get(document, resources,
+                                                    "Font"));
+    if (fonts == NULL || fonts->kind != QW_PDF_DICT || font_name == NULL) {
+        return NULL;
+    }
+    for (i = 0u; i < fonts->value.dict.count; ++i) {
+        if (strcmp(fonts->value.dict.entries[i].key, font_name) == 0) {
+            return qw_pdf_resolve(document, fonts->value.dict.entries[i].value);
+        }
+    }
+    return NULL;
+}
+
+static double qw_pdf_view_type0_width(QwPdfDocument *document, QwPdfObj *font,
+                                      unsigned code) {
+    QwPdfObj *descendants = qw_pdf_resolve(
+        document, qw_pdf_dict_get(document, font, "DescendantFonts"));
+    QwPdfObj *descendant;
+    QwPdfObj *widths;
+    double default_width = 1000.0;
+    size_t i;
+
+    if (descendants == NULL || descendants->kind != QW_PDF_ARRAY ||
+        descendants->value.array.count == 0u) {
+        return 500.0;
+    }
+    descendant = qw_pdf_resolve(
+        document, qw_pdf_array_get(document, descendants, 0u));
+    if (descendant == NULL) {
+        return 500.0;
+    }
+    default_width = qw_pdf_obj_number(
+        document, qw_pdf_dict_get(document, descendant, "DW"), 1000.0);
+    widths = qw_pdf_resolve(document, qw_pdf_dict_get(document, descendant,
+                                                     "W"));
+    if (widths == NULL || widths->kind != QW_PDF_ARRAY) {
+        return default_width;
+    }
+    for (i = 0u; i < widths->value.array.count; ++i) {
+        long long first = qw_pdf_obj_int(
+            document, qw_pdf_array_get(document, widths, i), -1);
+        QwPdfObj *next;
+        if (first < 0) {
+            continue;
+        }
+        next = qw_pdf_resolve(document,
+                              qw_pdf_array_get(document, widths, i + 1u));
+        if (next == NULL) {
+            continue;
+        }
+        if (next->kind == QW_PDF_ARRAY) {
+            size_t count = next->value.array.count;
+            if ((unsigned long long)code >= (unsigned long long)first &&
+                (unsigned long long)code < (unsigned long long)first + count) {
+                return qw_pdf_obj_number(
+                    document,
+                    qw_pdf_array_get(document, next,
+                                     (size_t)(code - (unsigned)first)),
+                    default_width);
+            }
+        } else if (next->kind == QW_PDF_INT) {
+            long long last = next->value.integer;
+            if ((long long)code >= first && (long long)code <= last) {
+                return qw_pdf_obj_number(
+                    document, qw_pdf_array_get(document, widths, i + 2u),
+                    default_width);
+            }
+            i += 1u;
+        }
+    }
+    return default_width;
+}
+
+static double qw_pdf_view_simple_width(QwPdfDocument *document,
+                                       QwPdfObj *font, unsigned code) {
+    QwPdfObj *widths = qw_pdf_resolve(
+        document, qw_pdf_dict_get(document, font, "Widths"));
+    long long first = qw_pdf_obj_int(
+        document, qw_pdf_dict_get(document, font, "FirstChar"), 0);
+    QwPdfObj *descriptor = qw_pdf_resolve(
+        document, qw_pdf_dict_get(document, font, "FontDescriptor"));
+    double missing = 500.0;
+
+    if (descriptor != NULL && descriptor->kind == QW_PDF_DICT) {
+        missing = qw_pdf_obj_number(
+            document, qw_pdf_dict_get(document, descriptor, "MissingWidth"),
+            500.0);
+    }
+    if (widths != NULL && widths->kind == QW_PDF_ARRAY && first >= 0) {
+        size_t index = (size_t)code - (size_t)first;
+        if (index < widths->value.array.count) {
+            return qw_pdf_obj_number(
+                document, qw_pdf_array_get(document, widths, index), missing);
+        }
+    }
+    return missing;
+}
+
+QwStatus qw_pdf_view_text_width(const QwPdfViewDoc *doc, size_t index,
+                                const char *font_name, double font_size,
+                                const uint8_t *bytes, size_t length,
+                                double *out_width) {
+    const QwPdfPage *page;
+    QwPdfObj *font;
+    const char *subtype;
+    int type0;
+    double total = 0.0;
+    size_t i;
+
+    if (doc == NULL || doc->document == NULL || bytes == NULL ||
+        out_width == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    page = qw_pdf_page(doc->document, index);
+    if (page == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    font = qw_pdf_view_font_resource(doc->document, page, font_name);
+    if (font == NULL || font->kind != QW_PDF_DICT) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    subtype = qw_pdf_obj_name(
+        doc->document, qw_pdf_dict_get(doc->document, font, "Subtype"));
+    type0 = subtype != NULL && strcmp(subtype, "Type0") == 0;
+    if (type0) {
+        for (i = 0u; i + 1u < length; i += 2u) {
+            unsigned code = ((unsigned)bytes[i] << 8) | (unsigned)bytes[i + 1u];
+            total += qw_pdf_view_type0_width(doc->document, font, code);
+        }
+    } else {
+        for (i = 0u; i < length; ++i) {
+            total += qw_pdf_view_simple_width(doc->document, font, bytes[i]);
+        }
+    }
+    if (font_size > 0.0) {
+        total = total / 1000.0 * font_size;
+    }
+    *out_width = total;
+    return QW_STATUS_OK;
+}
+
 QwPdfViewAction qw_pdf_view_status_action(QwStatus status) {
     switch (status) {
     case QW_STATUS_OK:

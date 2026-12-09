@@ -456,6 +456,37 @@ static void test_page_content(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_text_width(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("cff-text.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    double width = 0.0;
+
+    check(bytes != NULL, "width fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "width document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    check(qw_pdf_view_text_width(doc, 0u, "F1", 40.0,
+                                 (const uint8_t *)"AB", 2u, &width) ==
+              QW_STATUS_OK,
+          "measured width");
+    check(width > 68.0 && width < 69.5,
+          "AB at 40pt is about (874+847)/1000*40");
+    width = 0.0;
+    check(qw_pdf_view_text_width(doc, 0u, "NoSuchFont", 12.0,
+                                 (const uint8_t *)"A", 1u, &width) ==
+              QW_STATUS_ERR_UNSUPPORTED,
+          "unknown font is unsupported");
+    check(qw_pdf_view_text_width(doc, 0u, "F1", 12.0, NULL, 1u, &width) ==
+              QW_STATUS_ERR_INVALID_ARGUMENT,
+          "null bytes rejected");
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -464,6 +495,7 @@ int main(void) {
     test_image_blobs();
     test_fonts();
     test_page_content();
+    test_text_width();
     test_budget();
     test_action_mapping();
     test_file_and_errors();
