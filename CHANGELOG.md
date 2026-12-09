@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 - 2026-12-09
+
+- Scoped resource lookups: `qw_pdf_view_text_width_scoped()` resolves the
+  font against a Form's /Resources (falling back to the page), and
+  `qw_pdf_view_xobject_image()` extracts a single image from either scope.
+- `qw_pdf_view_image_free()` releases single-image results. ABI 6.
+
+
 ## 0.5.0 - 2026-12-09
 
 - `qw_pdf_view_page_forms()` enumerates Form XObjects with filters-decoded

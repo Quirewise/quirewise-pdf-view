@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 5u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 6u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -175,6 +175,25 @@ QW_API QwStatus qw_pdf_view_page_forms(const QwPdfViewDoc *doc, size_t index,
 
 /* Releases a form snapshot. Resets the struct; NULL is accepted. */
 QW_API void qw_pdf_view_page_forms_free(QwPdfViewPageForms *forms);
+
+/*
+ * Scoped variants: `form_name` selects a Form XObject's /Resources (falling
+ * back to the page resources when the form has none). Both return
+ * ERR_UNSUPPORTED when the name cannot be resolved in that scope.
+ */
+QW_API QwStatus qw_pdf_view_text_width_scoped(
+    const QwPdfViewDoc *doc, size_t index, const char *form_name,
+    const char *font_name, double font_size, const uint8_t *bytes,
+    size_t length, double *out_width);
+
+/* Extracts one image XObject from the page or a form resource scope. */
+QW_API QwStatus qw_pdf_view_xobject_image(const QwPdfViewDoc *doc,
+                                          size_t index, const char *form_name,
+                                          const char *image_name,
+                                          QwPdfViewImage *out_image);
+
+/* Releases an entry returned by qw_pdf_view_xobject_image(). */
+QW_API void qw_pdf_view_image_free(QwPdfViewImage *image);
 
 /* What an embedder should do about a failure (R12 mapping). */
 typedef enum QwPdfViewAction {
