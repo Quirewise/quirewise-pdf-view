@@ -376,6 +376,7 @@ static void qw_pdf_view_free_runs(QwPdfViewRun *runs, size_t count) {
         free((void *)runs[i].text);
         free((void *)runs[i].font_name);
         free((void *)runs[i].image_media_type);
+        free((void *)runs[i].image_data);
     }
     free(runs);
 }
@@ -417,6 +418,8 @@ QwStatus qw_pdf_view_page_text(QwPdfViewDoc *doc, size_t index,
             if (source->font_name != NULL) estimate += strlen(source->font_name) + 1u;
             if (source->image_media_type != NULL)
                 estimate += strlen(source->image_media_type) + 1u;
+            if (source->is_image && source->image_data != NULL)
+                estimate += source->image_size;
         }
         if (!qw_pdf_view_budget_ok(doc, estimate)) {
             qw_arena_destroy(arena);
@@ -447,6 +450,18 @@ QwStatus qw_pdf_view_page_text(QwPdfViewDoc *doc, size_t index,
             run->is_image = source->is_image;
             run->image_width = source->image_width;
             run->image_height = source->image_height;
+            if (source->is_image && source->image_data != NULL &&
+                source->image_size > 0u) {
+                uint8_t *copy = (uint8_t *)malloc(source->image_size);
+                if (copy == NULL) {
+                    qw_pdf_view_free_runs(runs, page_text.run_count);
+                    qw_arena_destroy(arena);
+                    return QW_STATUS_ERR_OUT_OF_MEMORY;
+                }
+                memcpy(copy, source->image_data, source->image_size);
+                run->image_data = copy;
+                run->image_size = source->image_size;
+            }
             run->text = qw_pdf_view_strdup(source->text);
             run->font_name = qw_pdf_view_strdup(source->font_name);
             run->image_media_type =

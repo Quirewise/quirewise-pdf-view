@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 2u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 3u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -78,6 +78,8 @@ typedef struct QwPdfViewRun {
     const char *image_media_type; /* e.g. "image/png", may be NULL */
     uint32_t image_width;
     uint32_t image_height;
+    const uint8_t *image_data;    /* image placeholder payload, may be NULL */
+    size_t image_size;
 } QwPdfViewRun;
 
 /* Snapshot of one page's runs. Release with qw_pdf_view_page_text_free(). */

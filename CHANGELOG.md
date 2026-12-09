@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0 - 2026-12-09
+
+- QwPdfViewRun carries the image placeholder payload (image_data/image_size),
+  owned by the snapshot and charged to the handle budget. ABI bumped to 3.
+
 ## 0.2.0 - 2026-12-09
 
 - R4 font description: qw_pdf_view_page_fonts() (BaseFont, Subtype, embedded
