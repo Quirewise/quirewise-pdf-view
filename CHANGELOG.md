@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.0 - 2026-12-09
+
+- Lattice-form Gouraud meshes (ShadingType 5) are accepted by
+  qw_pdf_view_mesh_in_scope(): /VerticesPerRow drives vertex reading and the
+  two-triangles-per-cell expansion. ABI stays 15.
+
+
 ## 0.15.0 - 2026-12-09
 
 - Free-form Gouraud meshes: qw_pdf_view_mesh_in_scope() parses ShadingType 4

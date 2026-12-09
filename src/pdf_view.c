@@ -2793,6 +2793,38 @@ static void qw_pdf_view_mesh_colour(const double *components, size_t count,
     }
 }
 
+
+static int qw_pdf_view_mesh_read_vertex(const uint8_t *data, size_t size,
+                                        size_t *bit, int bits_coordinate,
+                                        int bits_component, size_t components,
+                                        const double *ranges,
+                                        QwPdfViewMeshVertex *out) {
+    uint32_t raw;
+    double component_values[4];
+    size_t c;
+
+    if (!qw_pdf_view_bits(data, size, bit, bits_coordinate, &raw)) {
+        return 0;
+    }
+    out->x = qw_pdf_view_mesh_decode(raw, bits_coordinate, ranges[0],
+                                     ranges[1]);
+    if (!qw_pdf_view_bits(data, size, bit, bits_coordinate, &raw)) {
+        return 0;
+    }
+    out->y = qw_pdf_view_mesh_decode(raw, bits_coordinate, ranges[2],
+                                     ranges[3]);
+    for (c = 0u; c < components; ++c) {
+        if (!qw_pdf_view_bits(data, size, bit, bits_component, &raw)) {
+            return 0;
+        }
+        component_values[c] = qw_pdf_view_mesh_decode(
+            raw, bits_component, ranges[4u + 2u * c],
+            ranges[4u + 2u * c + 1u]);
+    }
+    qw_pdf_view_mesh_colour(component_values, components, out->rgb);
+    return 1;
+}
+
 QwStatus qw_pdf_view_mesh_in_scope(const QwPdfViewDoc *doc,
                                    const QwPdfViewScope *scope,
                                    const char *name,
@@ -2802,9 +2834,10 @@ QwStatus qw_pdf_view_mesh_in_scope(const QwPdfViewDoc *doc,
     QwBuffer buffer;
     QwError error;
     size_t bit = 0u;
+    int shading_type;
     int bits_coordinate;
     int bits_component;
-    int bits_flag;
+    int bits_flag = 0;
     size_t components;
     size_t vertex_count = 0u;
     size_t triangle_count = 0u;
@@ -2812,8 +2845,6 @@ QwStatus qw_pdf_view_mesh_in_scope(const QwPdfViewDoc *doc,
     QwPdfViewMeshTriangle *triangles;
     double ranges[16];
     size_t range_count;
-    size_t pending[3];
-    size_t pending_count = 0u;
 
     if (doc == NULL || doc->document == NULL || scope == NULL ||
         name == NULL || out_mesh == NULL) {
@@ -2830,9 +2861,10 @@ QwStatus qw_pdf_view_mesh_in_scope(const QwPdfViewDoc *doc,
     if (shading == NULL) {
         return QW_STATUS_ERR_UNSUPPORTED;
     }
-    if ((int)qw_pdf_obj_int(doc->document,
-                            qw_pdf_dict_get(doc->document, shading,
-                                            "ShadingType"), 0) != 4) {
+    shading_type = (int)qw_pdf_obj_int(
+        doc->document, qw_pdf_dict_get(doc->document, shading, "ShadingType"),
+        0);
+    if (shading_type != 4 && shading_type != 5) {
         return QW_STATUS_ERR_UNSUPPORTED;
     }
     {
@@ -2861,13 +2893,17 @@ QwStatus qw_pdf_view_mesh_in_scope(const QwPdfViewDoc *doc,
     bits_component = (int)qw_pdf_obj_int(
         doc->document, qw_pdf_dict_get(doc->document, shading,
                                        "BitsPerComponent"), 0);
-    bits_flag = (int)qw_pdf_obj_int(
-        doc->document, qw_pdf_dict_get(doc->document, shading,
-                                       "BitsPerFlag"), 0);
     if (bits_coordinate <= 0 || bits_coordinate > 32 ||
-        bits_component <= 0 || bits_component > 32 || bits_flag <= 0 ||
-        bits_flag > 8) {
+        bits_component <= 0 || bits_component > 32) {
         return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    if (shading_type == 4) {
+        bits_flag = (int)qw_pdf_obj_int(
+            doc->document, qw_pdf_dict_get(doc->document, shading,
+                                           "BitsPerFlag"), 0);
+        if (bits_flag <= 0 || bits_flag > 8) {
+            return QW_STATUS_ERR_UNSUPPORTED;
+        }
     }
     decode = qw_pdf_resolve(doc->document,
                             qw_pdf_dict_get(doc->document, shading,
@@ -2901,63 +2937,100 @@ QwStatus qw_pdf_view_mesh_in_scope(const QwPdfViewDoc *doc,
         qw_buffer_free(&buffer);
         return QW_STATUS_ERR_OUT_OF_MEMORY;
     }
-    while (bit + (size_t)bits_flag < buffer.size * 8u) {
-        uint32_t flag;
-        uint32_t raw;
-        double component_values[4];
-        QwPdfViewMeshVertex vertex;
-        size_t c;
-        size_t index;
+    if (shading_type == 4) {
+        size_t pending[3];
+        size_t pending_count = 0u;
 
-        if (!qw_pdf_view_bits(buffer.data, buffer.size, &bit, bits_flag,
-                              &flag)) {
-            break;
-        }
-        if (flag > 2u || vertex_count >= QW_PDF_VIEW_MESH_MAX_VERTICES) {
-            break;
-        }
-        if (!qw_pdf_view_bits(buffer.data, buffer.size, &bit,
-                              bits_coordinate, &raw)) {
-            break;
-        }
-        vertex.x = qw_pdf_view_mesh_decode(raw, bits_coordinate, ranges[0],
-                                           ranges[1]);
-        if (!qw_pdf_view_bits(buffer.data, buffer.size, &bit,
-                              bits_coordinate, &raw)) {
-            break;
-        }
-        vertex.y = qw_pdf_view_mesh_decode(raw, bits_coordinate, ranges[2],
-                                           ranges[3]);
-        for (c = 0u; c < components; ++c) {
-            if (!qw_pdf_view_bits(buffer.data, buffer.size, &bit,
-                                  bits_component, &raw)) {
+        while (bit + (size_t)bits_flag < buffer.size * 8u) {
+            uint32_t flag;
+            QwPdfViewMeshVertex vertex;
+            size_t index;
+
+            if (!qw_pdf_view_bits(buffer.data, buffer.size, &bit, bits_flag,
+                                  &flag)) {
                 break;
             }
-            component_values[c] = qw_pdf_view_mesh_decode(
-                raw, bits_component, ranges[4u + 2u * c],
-                ranges[4u + 2u * c + 1u]);
+            if (flag > 2u || vertex_count >= QW_PDF_VIEW_MESH_MAX_VERTICES) {
+                break;
+            }
+            if (!qw_pdf_view_mesh_read_vertex(
+                    buffer.data, buffer.size, &bit, bits_coordinate,
+                    bits_component, components, ranges, &vertex)) {
+                break;
+            }
+            index = vertex_count;
+            vertices[vertex_count++] = vertex;
+            if (pending_count < 3u) {
+                pending[pending_count++] = index;
+            }
+            if (pending_count == 3u) {
+                triangles[triangle_count].v0 = (uint32_t)pending[0];
+                triangles[triangle_count].v1 = (uint32_t)pending[1];
+                triangles[triangle_count].v2 = (uint32_t)pending[2];
+                ++triangle_count;
+                if (flag == 0u) {
+                    pending_count = 0u;
+                } else {
+                    pending[0] = pending[1];
+                    pending[1] = pending[2];
+                    pending_count = 2u;
+                }
+            }
         }
-        if (c < components) {
-            break;
-        }
-        qw_pdf_view_mesh_colour(component_values, components, vertex.rgb);
-        index = vertex_count;
-        vertices[vertex_count++] = vertex;
+    } else {
+        long long vertices_per_row = qw_pdf_obj_int(
+            doc->document, qw_pdf_dict_get(doc->document, shading,
+                                           "VerticesPerRow"), 0);
+        size_t row;
+        size_t rows;
 
-        if (pending_count < 3u) {
-            pending[pending_count++] = index;
+        if (vertices_per_row < 2 ||
+            vertices_per_row > (long long)QW_PDF_VIEW_MESH_MAX_VERTICES) {
+            free(vertices);
+            free(triangles);
+            qw_buffer_free(&buffer);
+            return QW_STATUS_ERR_UNSUPPORTED;
         }
-        if (pending_count == 3u) {
-            triangles[triangle_count].v0 = (uint32_t)pending[0];
-            triangles[triangle_count].v1 = (uint32_t)pending[1];
-            triangles[triangle_count].v2 = (uint32_t)pending[2];
-            ++triangle_count;
-            if (flag == 0u) {
-                pending_count = 0u;
-            } else {
-                pending[0] = pending[1];
-                pending[1] = pending[2];
-                pending_count = 2u;
+        while (vertex_count < QW_PDF_VIEW_MESH_MAX_VERTICES) {
+            QwPdfViewMeshVertex vertex;
+            size_t needed = (size_t)bits_coordinate * 2u +
+                            (size_t)bits_component * components;
+            if (bit + needed > buffer.size * 8u) {
+                break;
+            }
+            if (!qw_pdf_view_mesh_read_vertex(
+                    buffer.data, buffer.size, &bit, bits_coordinate,
+                    bits_component, components, ranges, &vertex)) {
+                break;
+            }
+            vertices[vertex_count++] = vertex;
+        }
+        vertex_count -= vertex_count % (size_t)vertices_per_row;
+        rows = vertex_count / (size_t)vertices_per_row;
+        if (rows >= 2u) {
+            for (row = 0u; row + 1u < rows; ++row) {
+                size_t column;
+                for (column = 0u; column + 1u < (size_t)vertices_per_row;
+                     ++column) {
+                    uint32_t v0 = (uint32_t)(row * (size_t)vertices_per_row +
+                                             column);
+                    uint32_t v1 = v0 + 1u;
+                    uint32_t v2 = (uint32_t)((row + 1u) *
+                                                 (size_t)vertices_per_row +
+                                             column);
+                    uint32_t v3 = v2 + 1u;
+                    if (triangle_count + 2u > QW_PDF_VIEW_MESH_MAX_VERTICES) {
+                        break;
+                    }
+                    triangles[triangle_count].v0 = v0;
+                    triangles[triangle_count].v1 = v1;
+                    triangles[triangle_count].v2 = v2;
+                    ++triangle_count;
+                    triangles[triangle_count].v0 = v1;
+                    triangles[triangle_count].v1 = v3;
+                    triangles[triangle_count].v2 = v2;
+                    ++triangle_count;
+                }
             }
         }
     }
@@ -2967,7 +3040,7 @@ QwStatus qw_pdf_view_mesh_in_scope(const QwPdfViewDoc *doc,
         free(triangles);
         return QW_STATUS_ERR_UNSUPPORTED;
     }
-    out_mesh->type = 4;
+    out_mesh->type = shading_type;
     out_mesh->vertices = vertices;
     out_mesh->vertex_count = vertex_count;
     out_mesh->triangles = triangles;

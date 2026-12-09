@@ -898,6 +898,38 @@ static void test_mesh(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_mesh_lattice(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("mesh-lattice.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewScope *scope = NULL;
+    QwPdfViewMesh mesh;
+
+    check(bytes != NULL, "lattice fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "lattice document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    check(qw_pdf_view_scope_page(doc, 0u, &scope) == QW_STATUS_OK,
+          "lattice page scope");
+    memset(&mesh, 0, sizeof(mesh));
+    check(qw_pdf_view_mesh_in_scope(doc, scope, "M2", &mesh) ==
+              QW_STATUS_OK,
+          "lattice resolves");
+    check(mesh.type == 5, "lattice type");
+    check(mesh.vertex_count == 4u, "four lattice vertices");
+    check(mesh.triangle_count == 2u, "two lattice triangles");
+    check(mesh.vertices[3].x == 10.0 && mesh.vertices[3].y == 10.0,
+          "lattice vertex position");
+    check(mesh.vertices[3].rgb[0] == 1.0, "lattice vertex colour");
+    qw_pdf_view_mesh_free(&mesh);
+    qw_pdf_view_scope_free(scope);
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -918,6 +950,7 @@ int main(void) {
     test_uncolored_pattern();
     test_inline_images();
     test_mesh();
+    test_mesh_lattice();
     test_budget();
     test_action_mapping();
     test_file_and_errors();
