@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 17u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 18u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -423,6 +423,20 @@ QW_API QwStatus qw_pdf_view_scope_pattern(const QwPdfViewDoc *doc,
                                           const QwPdfViewScope *parent,
                                           const char *name,
                                           QwPdfViewScope **out_scope);
+
+/* /ExtGState subset used by the render pipeline. */
+typedef struct QwPdfViewExtGState {
+    size_t struct_size;
+    double fill_alpha;      /* /ca, default 1 */
+    double stroke_alpha;    /* /CA, default 1 */
+    char blend_mode[32];    /* /BM, default "Normal" */
+    int has_soft_mask;      /* /SMask present (not interpreted yet) */
+} QwPdfViewExtGState;
+
+/* Resolves the ExtGState named `name` in the scope's /ExtGState dictionary. */
+QW_API QwStatus qw_pdf_view_extgstate_in_scope(
+    const QwPdfViewDoc *doc, const QwPdfViewScope *scope, const char *name,
+    QwPdfViewExtGState *out_state);
 
 /* Resolves the shading named `name` in the scope's /Shading dictionary. */
 QW_API QwStatus qw_pdf_view_shading_in_scope(const QwPdfViewDoc *doc,

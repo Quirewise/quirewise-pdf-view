@@ -3930,6 +3930,76 @@ QwStatus qw_pdf_view_preferences(const QwPdfViewDoc *doc,
     return QW_STATUS_OK;
 }
 
+
+QwStatus qw_pdf_view_extgstate_in_scope(const QwPdfViewDoc *doc,
+                                        const QwPdfViewScope *scope,
+                                        const char *name,
+                                        QwPdfViewExtGState *out_state) {
+    QwPdfObj *resources;
+    QwPdfObj *states;
+    QwPdfObj *state = NULL;
+    size_t i;
+
+    if (doc == NULL || doc->document == NULL || scope == NULL ||
+        name == NULL || out_state == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    if (scope->doc != doc) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    resources = scope->resources;
+    if (resources == NULL || resources->kind != QW_PDF_DICT) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    states = qw_pdf_resolve(doc->document,
+                            qw_pdf_dict_get(doc->document, resources,
+                                            "ExtGState"));
+    if (states == NULL || states->kind != QW_PDF_DICT) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    for (i = 0u; i < states->value.dict.count; ++i) {
+        if (strcmp(states->value.dict.entries[i].key, name) == 0) {
+            state = qw_pdf_resolve(doc->document,
+                                   states->value.dict.entries[i].value);
+            break;
+        }
+    }
+    if (state == NULL || state->kind != QW_PDF_DICT) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    memset(out_state, 0, sizeof(*out_state));
+    out_state->struct_size = sizeof(*out_state);
+    out_state->fill_alpha = qw_pdf_obj_number(
+        doc->document, qw_pdf_dict_get(doc->document, state, "ca"), 1.0);
+    out_state->stroke_alpha = qw_pdf_obj_number(
+        doc->document, qw_pdf_dict_get(doc->document, state, "CA"), 1.0);
+    if (out_state->fill_alpha < 0.0) out_state->fill_alpha = 0.0;
+    if (out_state->fill_alpha > 1.0) out_state->fill_alpha = 1.0;
+    if (out_state->stroke_alpha < 0.0) out_state->stroke_alpha = 0.0;
+    if (out_state->stroke_alpha > 1.0) out_state->stroke_alpha = 1.0;
+    {
+        const char *blend = qw_pdf_obj_name(
+            doc->document, qw_pdf_dict_get(doc->document, state, "BM"));
+        if (blend == NULL) {
+            blend = "Normal";
+        }
+        {
+            size_t length = strlen(blend);
+            if (length >= sizeof(out_state->blend_mode)) {
+                length = sizeof(out_state->blend_mode) - 1u;
+            }
+            memcpy(out_state->blend_mode, blend, length);
+            out_state->blend_mode[length] = '\0';
+        }
+    }
+    out_state->has_soft_mask =
+        qw_pdf_dict_get(doc->document, state, "SMask") != NULL;
+    return QW_STATUS_OK;
+}
+
 QwPdfViewAction qw_pdf_view_status_action(QwStatus status) {
     switch (status) {
     case QW_STATUS_OK:

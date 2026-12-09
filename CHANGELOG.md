@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.21.0 - 2026-12-09
+
+- ExtGState lookup: qw_pdf_view_extgstate_in_scope() exposes /ca, /CA,
+  /BM and whether /SMask exists (ABI 18).
+
+
 ## 0.20.0 - 2026-12-09
 
 - Tensor-product patch meshes (ShadingType 7): 16 control points are mapped
