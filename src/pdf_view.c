@@ -996,6 +996,30 @@ void qw_pdf_view_page_fonts_free(QwPdfViewPageFonts *fonts) {
     memset(fonts, 0, sizeof(*fonts));
 }
 
+QwStatus qw_pdf_view_page_content(const QwPdfViewDoc *doc, size_t index,
+                                  const uint8_t **out_bytes,
+                                  size_t *out_size) {
+    const QwPdfPage *page;
+
+    if (doc == NULL || doc->document == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    page = qw_pdf_page(doc->document, index);
+    if (page == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (out_bytes != NULL) {
+        *out_bytes = page->content.data;
+    }
+    if (out_size != NULL) {
+        *out_size = page->content.size;
+    }
+    return QW_STATUS_OK;
+}
+
 QwPdfViewAction qw_pdf_view_status_action(QwStatus status) {
     switch (status) {
     case QW_STATUS_OK:

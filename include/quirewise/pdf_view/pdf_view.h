@@ -236,6 +236,16 @@ QW_API QwStatus qw_pdf_view_page_fonts(QwPdfViewDoc *doc, size_t index,
 /* Releases a font snapshot. Resets the struct; NULL is accepted. */
 QW_API void qw_pdf_view_page_fonts_free(QwPdfViewPageFonts *fonts);
 
+/*
+ * Borrowed decoded content stream of page `index` (all filters applied, page
+ * content arrays concatenated). The pointer stays valid until the handle is
+ * closed and must not be freed by the caller. Returns ERR_SECURITY while
+ * locked.
+ */
+QW_API QwStatus qw_pdf_view_page_content(const QwPdfViewDoc *doc, size_t index,
+                                         const uint8_t **out_bytes,
+                                         size_t *out_size);
+
 /* Maps a status to the action an embedder should take (R12). */
 QW_API QwPdfViewAction qw_pdf_view_status_action(QwStatus status);
 

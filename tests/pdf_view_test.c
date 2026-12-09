@@ -431,6 +431,31 @@ static void test_budget(void) {
     }
 }
 
+
+static void test_page_content(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("cff-text.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    const uint8_t *content = NULL;
+    size_t content_size = 0;
+
+    check(bytes != NULL, "content fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "content document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    check(qw_pdf_view_page_content(doc, 0u, &content, &content_size) ==
+              QW_STATUS_OK,
+          "page content accessor");
+    check(content != NULL && content_size > 0u, "content stream present");
+    check(qw_pdf_view_page_content(doc, 1u, &content, &content_size) ==
+              QW_STATUS_ERR_INVALID_ARGUMENT,
+          "out-of-range content rejected");
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -438,6 +463,7 @@ int main(void) {
     test_text_layer();
     test_image_blobs();
     test_fonts();
+    test_page_content();
     test_budget();
     test_action_mapping();
     test_file_and_errors();
