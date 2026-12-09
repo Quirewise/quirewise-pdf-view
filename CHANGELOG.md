@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0 - 2026-12-09
+
+- Resource scopes replace the form-name variants: qw_pdf_view_scope_page(),
+  scope_form() and scope_annotation() build a chain of /Resources, and
+  qw_pdf_view_text_width_in_scope()/qw_pdf_view_image_in_scope() resolve
+  names against it. Scopes belong to the handle and are freed explicitly.
+  ABI 8 (the form-name scoped entry points are gone).
+
+
 ## 0.7.0 - 2026-12-09
 
 - `qw_pdf_view_page_annotations()` lists /Annots with subtype, /Rect and the

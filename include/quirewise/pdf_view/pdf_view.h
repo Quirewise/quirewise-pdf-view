@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 7u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 8u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -177,22 +177,43 @@ QW_API QwStatus qw_pdf_view_page_forms(const QwPdfViewDoc *doc, size_t index,
 QW_API void qw_pdf_view_page_forms_free(QwPdfViewPageForms *forms);
 
 /*
- * Scoped variants: `form_name` selects a Form XObject's /Resources (falling
- * back to the page resources when the form has none). Both return
- * ERR_UNSUPPORTED when the name cannot be resolved in that scope.
+ * Resource scopes. A scope wraps the /Resources dictionary that font and image
+ * names resolve against: the page itself, a Form XObject (searched inside the
+ * parent scope), or an annotation appearance. Scopes form a chain and stay
+ * valid until qw_pdf_view_scope_free(); they belong to the document handle.
+ *
+ * Pass NULL to the *_in_scope entry points to mean the page scope.
  */
-QW_API QwStatus qw_pdf_view_text_width_scoped(
-    const QwPdfViewDoc *doc, size_t index, const char *form_name,
+typedef struct QwPdfViewScope QwPdfViewScope;
+
+QW_API QwStatus qw_pdf_view_scope_page(const QwPdfViewDoc *doc, size_t index,
+                                       QwPdfViewScope **out_scope);
+
+QW_API QwStatus qw_pdf_view_scope_form(const QwPdfViewDoc *doc, size_t index,
+                                       const QwPdfViewScope *parent,
+                                       const char *form_name,
+                                       QwPdfViewScope **out_scope);
+
+QW_API QwStatus qw_pdf_view_scope_annotation(
+    const QwPdfViewDoc *doc, size_t index, const QwPdfViewScope *parent,
+    size_t annotation_index, QwPdfViewScope **out_scope);
+
+/* Releases one scope; parent scopes are not affected. NULL is accepted. */
+QW_API void qw_pdf_view_scope_free(QwPdfViewScope *scope);
+
+/* Measured advance against the scope's fonts (ERR_UNSUPPORTED if unresolved). */
+QW_API QwStatus qw_pdf_view_text_width_in_scope(
+    const QwPdfViewDoc *doc, const QwPdfViewScope *scope,
     const char *font_name, double font_size, const uint8_t *bytes,
     size_t length, double *out_width);
 
-/* Extracts one image XObject from the page or a form resource scope. */
-QW_API QwStatus qw_pdf_view_xobject_image(const QwPdfViewDoc *doc,
-                                          size_t index, const char *form_name,
-                                          const char *image_name,
-                                          QwPdfViewImage *out_image);
+/* Extracts one image XObject from the scope's /XObject dictionary. */
+QW_API QwStatus qw_pdf_view_image_in_scope(const QwPdfViewDoc *doc,
+                                           const QwPdfViewScope *scope,
+                                           const char *image_name,
+                                           QwPdfViewImage *out_image);
 
-/* Releases an entry returned by qw_pdf_view_xobject_image(). */
+/* Releases an entry returned by qw_pdf_view_image_in_scope(). */
 QW_API void qw_pdf_view_image_free(QwPdfViewImage *image);
 
 /* One page annotation, with its normal appearance stream when present. */

@@ -1409,105 +1409,6 @@ void qw_pdf_view_page_forms_free(QwPdfViewPageForms *forms) {
 }
 
 
-QwStatus qw_pdf_view_text_width_scoped(const QwPdfViewDoc *doc, size_t index,
-                                       const char *form_name,
-                                       const char *font_name, double font_size,
-                                       const uint8_t *bytes, size_t length,
-                                       double *out_width) {
-    const QwPdfPage *page;
-    QwPdfObj *resources;
-    QwPdfObj *font;
-    const char *subtype;
-    int type0;
-    double total = 0.0;
-    size_t i;
-
-    if (doc == NULL || doc->document == NULL || bytes == NULL ||
-        out_width == NULL) {
-        return QW_STATUS_ERR_INVALID_ARGUMENT;
-    }
-    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
-        return QW_STATUS_ERR_SECURITY;
-    }
-    page = qw_pdf_page(doc->document, index);
-    if (page == NULL) {
-        return QW_STATUS_ERR_INVALID_ARGUMENT;
-    }
-    resources = qw_pdf_view_scope_resources(doc->document, page, form_name);
-    font = qw_pdf_view_font_in_resources(doc->document, resources, font_name);
-    if (font == NULL || font->kind != QW_PDF_DICT) {
-        return QW_STATUS_ERR_UNSUPPORTED;
-    }
-    subtype = qw_pdf_obj_name(
-        doc->document, qw_pdf_dict_get(doc->document, font, "Subtype"));
-    type0 = subtype != NULL && strcmp(subtype, "Type0") == 0;
-    if (type0) {
-        for (i = 0u; i + 1u < length; i += 2u) {
-            unsigned code = ((unsigned)bytes[i] << 8) | (unsigned)bytes[i + 1u];
-            total += qw_pdf_view_type0_width(doc->document, font, code);
-        }
-    } else {
-        for (i = 0u; i < length; ++i) {
-            total += qw_pdf_view_simple_width(doc->document, font, bytes[i]);
-        }
-    }
-    if (font_size > 0.0) {
-        total = total / 1000.0 * font_size;
-    }
-    *out_width = total;
-    return QW_STATUS_OK;
-}
-
-QwStatus qw_pdf_view_xobject_image(const QwPdfViewDoc *doc, size_t index,
-                                   const char *form_name,
-                                   const char *image_name,
-                                   QwPdfViewImage *out_image) {
-    const QwPdfPage *page;
-    QwPdfObj *resources;
-    QwPdfObj *xobjects;
-    size_t i;
-
-    if (doc == NULL || doc->document == NULL || image_name == NULL ||
-        out_image == NULL) {
-        return QW_STATUS_ERR_INVALID_ARGUMENT;
-    }
-    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
-        return QW_STATUS_ERR_SECURITY;
-    }
-    page = qw_pdf_page(doc->document, index);
-    if (page == NULL) {
-        return QW_STATUS_ERR_INVALID_ARGUMENT;
-    }
-    resources = qw_pdf_view_scope_resources(doc->document, page, form_name);
-    if (resources == NULL || resources->kind != QW_PDF_DICT) {
-        return QW_STATUS_ERR_UNSUPPORTED;
-    }
-    xobjects = qw_pdf_resolve(doc->document,
-                              qw_pdf_dict_get(doc->document, resources,
-                                              "XObject"));
-    if (xobjects == NULL || xobjects->kind != QW_PDF_DICT) {
-        return QW_STATUS_ERR_UNSUPPORTED;
-    }
-    for (i = 0u; i < xobjects->value.dict.count; ++i) {
-        QwPdfObj *stream;
-        int extracted;
-        if (strcmp(xobjects->value.dict.entries[i].key, image_name) != 0) {
-            continue;
-        }
-        stream = qw_pdf_resolve(doc->document,
-                                xobjects->value.dict.entries[i].value);
-        memset(out_image, 0, sizeof(*out_image));
-        extracted = qw_pdf_view_image_from_stream(doc->document, image_name,
-                                                  stream, out_image);
-        if (extracted < 0) {
-            return QW_STATUS_ERR_DECODE;
-        }
-        return extracted == 0 ? QW_STATUS_ERR_UNSUPPORTED : QW_STATUS_OK;
-    }
-    return QW_STATUS_ERR_UNSUPPORTED;
-}
-
-
 static QwPdfObj *qw_pdf_view_annotation_appearance(QwPdfDocument *document,
                                                    QwPdfObj *annotation) {
     QwPdfObj *ap = qw_pdf_resolve(
@@ -1695,6 +1596,277 @@ void qw_pdf_view_page_annotations_free(
     }
     free(annotations->items);
     memset(annotations, 0, sizeof(*annotations));
+}
+
+
+struct QwPdfViewScope {
+    QwPdfViewDoc *doc;
+    QwPdfObj *resources;
+    const QwPdfViewScope *parent;
+    size_t depth;
+};
+
+static QwStatus qw_pdf_view_scope_alloc(QwPdfViewDoc *doc,
+                                        const QwPdfViewScope *parent,
+                                        QwPdfObj *resources,
+                                        QwPdfViewScope **out_scope) {
+    QwPdfViewScope *scope;
+
+    if (doc == NULL || out_scope == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    *out_scope = NULL;
+    if (parent != NULL && parent->doc != doc) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (parent != NULL && parent->depth >= 32u) {
+        return QW_STATUS_ERR_RESOURCE_LIMIT;
+    }
+    scope = (QwPdfViewScope *)calloc(1u, sizeof(*scope));
+    if (scope == NULL) {
+        return QW_STATUS_ERR_OUT_OF_MEMORY;
+    }
+    scope->doc = doc;
+    scope->resources = resources;
+    scope->parent = parent;
+    scope->depth = parent != NULL ? parent->depth + 1u : 0u;
+    *out_scope = scope;
+    return QW_STATUS_OK;
+}
+
+static QwPdfObj *qw_pdf_view_scope_dict(QwPdfDocument *document,
+                                        const QwPdfPage *page,
+                                        const QwPdfViewScope *scope) {
+    (void)document;
+    (void)page;
+    return scope != NULL ? scope->resources : NULL;
+}
+
+QwStatus qw_pdf_view_scope_page(const QwPdfViewDoc *doc, size_t index,
+                                QwPdfViewScope **out_scope) {
+    const QwPdfPage *page;
+
+    if (doc == NULL || doc->document == NULL || out_scope == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    page = qw_pdf_page(doc->document, index);
+    if (page == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    return qw_pdf_view_scope_alloc(
+        (QwPdfViewDoc *)doc, NULL,
+        qw_pdf_resolve(doc->document, page->resources), out_scope);
+}
+
+QwStatus qw_pdf_view_scope_form(const QwPdfViewDoc *doc, size_t index,
+                                const QwPdfViewScope *parent,
+                                const char *form_name,
+                                QwPdfViewScope **out_scope) {
+    const QwPdfPage *page;
+    QwPdfObj *resources;
+    QwPdfObj *xobjects;
+    size_t i;
+
+    if (doc == NULL || doc->document == NULL || out_scope == NULL ||
+        form_name == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    page = qw_pdf_page(doc->document, index);
+    if (page == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    resources = qw_pdf_view_scope_dict(doc->document, page, parent);
+    if (resources == NULL || resources->kind != QW_PDF_DICT) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    xobjects = qw_pdf_resolve(doc->document,
+                              qw_pdf_dict_get(doc->document, resources,
+                                              "XObject"));
+    if (xobjects == NULL || xobjects->kind != QW_PDF_DICT) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    for (i = 0u; i < xobjects->value.dict.count; ++i) {
+        QwPdfObj *stream;
+        const char *subtype;
+        QwPdfObj *form_resources;
+        if (strcmp(xobjects->value.dict.entries[i].key, form_name) != 0) {
+            continue;
+        }
+        stream = qw_pdf_resolve(doc->document,
+                                xobjects->value.dict.entries[i].value);
+        if (stream == NULL || stream->kind != QW_PDF_STREAM) {
+            return QW_STATUS_ERR_UNSUPPORTED;
+        }
+        subtype = qw_pdf_obj_name(
+            doc->document, qw_pdf_stream_dict_get(doc->document, stream,
+                                                  "Subtype"));
+        if (subtype == NULL || strcmp(subtype, "Form") != 0) {
+            return QW_STATUS_ERR_UNSUPPORTED;
+        }
+        form_resources = qw_pdf_resolve(
+            doc->document, qw_pdf_stream_dict_get(doc->document, stream,
+                                                  "Resources"));
+        if (form_resources == NULL || form_resources->kind != QW_PDF_DICT) {
+            form_resources = resources;
+        }
+        return qw_pdf_view_scope_alloc((QwPdfViewDoc *)doc, parent,
+                                       form_resources, out_scope);
+    }
+    return QW_STATUS_ERR_UNSUPPORTED;
+}
+
+QwStatus qw_pdf_view_scope_annotation(const QwPdfViewDoc *doc, size_t index,
+                                      const QwPdfViewScope *parent,
+                                      size_t annotation_index,
+                                      QwPdfViewScope **out_scope) {
+    const QwPdfPage *page;
+    QwPdfObj *annots;
+    QwPdfObj *annotation;
+    QwPdfObj *appearance;
+    QwPdfObj *resources;
+    QwPdfObj *parent_resources;
+
+    if (doc == NULL || doc->document == NULL || out_scope == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    page = qw_pdf_page(doc->document, index);
+    if (page == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    annots = qw_pdf_resolve(doc->document,
+                            qw_pdf_dict_get(doc->document, page->dict,
+                                            "Annots"));
+    if (annots == NULL || annots->kind != QW_PDF_ARRAY ||
+        annotation_index >= annots->value.array.count) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    annotation = qw_pdf_resolve(
+        doc->document,
+        qw_pdf_array_get(doc->document, annots, annotation_index));
+    if (annotation == NULL || annotation->kind != QW_PDF_DICT) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    appearance = qw_pdf_view_annotation_appearance(doc->document, annotation);
+    if (appearance == NULL || appearance->kind != QW_PDF_STREAM) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    parent_resources =
+        qw_pdf_view_scope_dict(doc->document, page, parent);
+    resources = qw_pdf_resolve(
+        doc->document, qw_pdf_stream_dict_get(doc->document, appearance,
+                                              "Resources"));
+    if (resources == NULL || resources->kind != QW_PDF_DICT) {
+        resources = parent_resources;
+    }
+    return qw_pdf_view_scope_alloc((QwPdfViewDoc *)doc, parent, resources,
+                                   out_scope);
+}
+
+void qw_pdf_view_scope_free(QwPdfViewScope *scope) {
+    free(scope);
+}
+
+QwStatus qw_pdf_view_text_width_in_scope(
+    const QwPdfViewDoc *doc, const QwPdfViewScope *scope,
+    const char *font_name, double font_size, const uint8_t *bytes,
+    size_t length, double *out_width) {
+    QwPdfObj *font;
+    const char *subtype;
+    int type0;
+    double total = 0.0;
+    size_t i;
+
+    if (doc == NULL || doc->document == NULL || bytes == NULL ||
+        out_width == NULL || scope == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    if (scope->doc != doc) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    font = qw_pdf_view_font_in_resources(doc->document, scope->resources,
+                                         font_name);
+    if (font == NULL || font->kind != QW_PDF_DICT) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    subtype = qw_pdf_obj_name(
+        doc->document, qw_pdf_dict_get(doc->document, font, "Subtype"));
+    type0 = subtype != NULL && strcmp(subtype, "Type0") == 0;
+    if (type0) {
+        for (i = 0u; i + 1u < length; i += 2u) {
+            unsigned code = ((unsigned)bytes[i] << 8) | (unsigned)bytes[i + 1u];
+            total += qw_pdf_view_type0_width(doc->document, font, code);
+        }
+    } else {
+        for (i = 0u; i < length; ++i) {
+            total += qw_pdf_view_simple_width(doc->document, font, bytes[i]);
+        }
+    }
+    if (font_size > 0.0) {
+        total = total / 1000.0 * font_size;
+    }
+    *out_width = total;
+    return QW_STATUS_OK;
+}
+
+QwStatus qw_pdf_view_image_in_scope(const QwPdfViewDoc *doc,
+                                    const QwPdfViewScope *scope,
+                                    const char *image_name,
+                                    QwPdfViewImage *out_image) {
+    QwPdfObj *resources;
+    QwPdfObj *xobjects;
+    size_t i;
+
+    if (doc == NULL || doc->document == NULL || image_name == NULL ||
+        out_image == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    if (scope != NULL && scope->doc != doc) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    resources = scope != NULL ? scope->resources : NULL;
+    if (resources == NULL || resources->kind != QW_PDF_DICT) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    xobjects = qw_pdf_resolve(doc->document,
+                              qw_pdf_dict_get(doc->document, resources,
+                                              "XObject"));
+    if (xobjects == NULL || xobjects->kind != QW_PDF_DICT) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    for (i = 0u; i < xobjects->value.dict.count; ++i) {
+        if (strcmp(xobjects->value.dict.entries[i].key, image_name) != 0) {
+            continue;
+        }
+        {
+            QwPdfObj *stream = qw_pdf_resolve(
+                doc->document, xobjects->value.dict.entries[i].value);
+            int extracted;
+            memset(out_image, 0, sizeof(*out_image));
+            extracted = qw_pdf_view_image_from_stream(doc->document,
+                                                      image_name, stream,
+                                                      out_image);
+            if (extracted < 0) {
+                return QW_STATUS_ERR_DECODE;
+            }
+            return extracted == 0 ? QW_STATUS_ERR_UNSUPPORTED : QW_STATUS_OK;
+        }
+    }
+    return QW_STATUS_ERR_UNSUPPORTED;
 }
 
 QwPdfViewAction qw_pdf_view_status_action(QwStatus status) {

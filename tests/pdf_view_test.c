@@ -526,6 +526,8 @@ static void test_scoped_resources(void) {
     size_t size = 0;
     unsigned char *bytes = read_fixture("form-text.pdf", &size);
     QwPdfViewDoc *doc = NULL;
+    QwPdfViewScope *page_scope = NULL;
+    QwPdfViewScope *form_scope = NULL;
     double width = 0.0;
 
     check(bytes != NULL, "form-text fixture present");
@@ -535,22 +537,32 @@ static void test_scoped_resources(void) {
           "form-text opens");
     free(bytes);
     if (doc == NULL) return;
-    check(qw_pdf_view_text_width(doc, 0u, "F1", 12.0,
-                                 (const uint8_t *)"AB", 2u, &width) ==
+    check(qw_pdf_view_scope_page(doc, 0u, &page_scope) == QW_STATUS_OK,
+          "page scope");
+    check(qw_pdf_view_text_width_in_scope(doc, page_scope, "F1", 12.0,
+                                          (const uint8_t *)"AB", 2u,
+                                          &width) ==
               QW_STATUS_ERR_UNSUPPORTED,
           "page scope has no F1");
-    check(qw_pdf_view_text_width_scoped(doc, 0u, "Fm0", "F1", 12.0,
-                                        (const uint8_t *)"AB", 2u,
-                                        &width) == QW_STATUS_OK,
+    check(qw_pdf_view_scope_form(doc, 0u, page_scope, "Fm0", &form_scope) ==
+              QW_STATUS_OK,
+          "form scope");
+    check(qw_pdf_view_text_width_in_scope(doc, form_scope, "F1", 12.0,
+                                          (const uint8_t *)"AB", 2u,
+                                          &width) == QW_STATUS_OK,
           "form scope resolves F1");
     check(width > 15.5 && width < 15.7, "AB at 12pt is (600+700)/1000*12");
+    qw_pdf_view_scope_free(form_scope);
+    qw_pdf_view_scope_free(page_scope);
+
     {
         unsigned char *img_bytes;
         size_t img_size = 0;
         QwPdfViewDoc *img_doc = NULL;
+        QwPdfViewScope *img_scope = NULL;
         QwPdfViewPageImages images;
         QwPdfViewImage single;
-        check(1, "image scope test");
+
         img_bytes = read_fixture("image-dct-decode.pdf", &img_size);
         check(img_bytes != NULL, "image fixture present");
         if (img_bytes != NULL) {
@@ -559,28 +571,31 @@ static void test_scoped_resources(void) {
                   "image doc opens");
             free(img_bytes);
             if (img_doc != NULL) {
+                check(qw_pdf_view_scope_page(img_doc, 0u, &img_scope) ==
+                          QW_STATUS_OK,
+                      "image page scope");
                 memset(&images, 0, sizeof(images));
                 check(qw_pdf_view_page_images(img_doc, 0u, &images) ==
                           QW_STATUS_OK && images.count > 0u,
                       "page images");
                 if (images.count > 0u) {
                     memset(&single, 0, sizeof(single));
-                    check(qw_pdf_view_xobject_image(img_doc, 0u, NULL,
-                                                    images.items[0].name,
-                                                    &single) == QW_STATUS_OK,
+                    check(qw_pdf_view_image_in_scope(
+                              img_doc, img_scope, images.items[0].name,
+                              &single) == QW_STATUS_OK,
                           "single image lookup");
                     check(single.size == images.items[0].size,
                           "single image payload matches");
                     qw_pdf_view_image_free(&single);
                 }
                 qw_pdf_view_page_images_free(&images);
+                qw_pdf_view_scope_free(img_scope);
                 qw_pdf_view_close(img_doc);
             }
         }
     }
     qw_pdf_view_close(doc);
 }
-
 
 static void test_annotations(void) {
     size_t size = 0;
