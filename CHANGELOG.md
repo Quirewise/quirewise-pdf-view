@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.20.0 - 2026-12-09
+
+- Tensor-product patch meshes (ShadingType 7): 16 control points are mapped
+  through the ISO order (four-by-four pole grid), evaluated as a bicubic
+  Bezier surface on a 6x6 sample grid, with bilinear corner colours and patch
+  byte alignment. ABI stays 17.
+
+
 ## 0.19.0 - 2026-12-09
 
 - Coons patch meshes (ShadingType 6) are tessellated into the same vertex /

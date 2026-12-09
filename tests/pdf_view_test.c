@@ -1062,6 +1062,42 @@ static void test_mesh_coons(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_mesh_tensor(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("mesh-tensor.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewScope *scope = NULL;
+    QwPdfViewMesh mesh;
+
+    check(bytes != NULL, "tensor fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "tensor document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    check(qw_pdf_view_scope_page(doc, 0u, &scope) == QW_STATUS_OK,
+          "tensor page scope");
+    memset(&mesh, 0, sizeof(mesh));
+    check(qw_pdf_view_mesh_in_scope(doc, scope, "M4", &mesh) == QW_STATUS_OK,
+          "tensor resolves");
+    check(mesh.type == 7, "tensor type");
+    check(mesh.vertex_count == 49u, "tensor vertices");
+    check(mesh.triangle_count == 72u, "tensor triangles");
+    if (mesh.vertex_count == 49u) {
+        check(mesh.vertices[0].x == 0.0 && mesh.vertices[0].y == 0.0,
+              "tensor origin");
+        check(mesh.vertices[48].x == 30.0 && mesh.vertices[48].y == 30.0,
+              "tensor far corner");
+        check(mesh.vertices[0].rgb[0] == 1.0, "tensor TL red");
+        check(mesh.vertices[48].rgb[2] == 1.0, "tensor BR blue");
+    }
+    qw_pdf_view_mesh_free(&mesh);
+    qw_pdf_view_scope_free(scope);
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -1084,6 +1120,7 @@ int main(void) {
     test_mesh();
     test_mesh_lattice();
     test_mesh_coons();
+    test_mesh_tensor();
     test_outline_and_links();
     test_labels_and_preferences();
     test_budget();

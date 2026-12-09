@@ -2877,7 +2877,8 @@ QwStatus qw_pdf_view_mesh_in_scope(const QwPdfViewDoc *doc,
     shading_type = (int)qw_pdf_obj_int(
         doc->document, qw_pdf_dict_get(doc->document, shading, "ShadingType"),
         0);
-    if (shading_type != 4 && shading_type != 5 && shading_type != 6) {
+    if (shading_type != 4 && shading_type != 5 && shading_type != 6 &&
+        shading_type != 7) {
         return QW_STATUS_ERR_UNSUPPORTED;
     }
     {
@@ -2910,7 +2911,7 @@ QwStatus qw_pdf_view_mesh_in_scope(const QwPdfViewDoc *doc,
         bits_component <= 0 || bits_component > 32) {
         return QW_STATUS_ERR_UNSUPPORTED;
     }
-    if (shading_type == 4 || shading_type == 6) {
+    if (shading_type == 4 || shading_type == 6 || shading_type == 7) {
         bits_flag = (int)qw_pdf_obj_int(
             doc->document, qw_pdf_dict_get(doc->document, shading,
                                            "BitsPerFlag"), 0);
@@ -3145,6 +3146,135 @@ QwStatus qw_pdf_view_mesh_in_scope(const QwPdfViewDoc *doc,
                         ((1.0 - u) * (1.0 - v) * corner_tl[1] +
                          u * (1.0 - v) * corner_tr[1] +
                          (1.0 - u) * v * corner_bl[1] + u * v * corner_br[1]);
+                    for (c = 0u; c < 3u; ++c) {
+                        double tl = colours[0][c];
+                        double tr = colours[1][c];
+                        double br = colours[2][c];
+                        double bl = colours[3][c];
+                        vertex->rgb[c] = (1.0 - u) * (1.0 - v) * tl +
+                                         u * (1.0 - v) * tr +
+                                         (1.0 - u) * v * bl + u * v * br;
+                    }
+                    ++vertex_count;
+                }
+            }
+            for (row = 0u; row < (size_t)resolution; ++row) {
+                for (column = 0u; column < (size_t)resolution; ++column) {
+                    uint32_t v0 = (uint32_t)(base + row * (resolution + 1) +
+                                             column);
+                    uint32_t v1 = v0 + 1u;
+                    uint32_t v2 = (uint32_t)(base + (row + 1) *
+                                                 (resolution + 1) +
+                                             column);
+                    uint32_t v3 = v2 + 1u;
+                    triangles[triangle_count].v0 = v0;
+                    triangles[triangle_count].v1 = v1;
+                    triangles[triangle_count].v2 = v2;
+                    ++triangle_count;
+                    triangles[triangle_count].v0 = v1;
+                    triangles[triangle_count].v1 = v3;
+                    triangles[triangle_count].v2 = v2;
+                    ++triangle_count;
+                }
+            }
+        }
+    } else if (shading_type == 7) {
+        /* Tensor-product patch: 16 control points in the ISO order, four
+         * corner colours, patch byte alignment. */
+        static const int order_i[16] = {0, 0, 0, 0, 1, 2, 3, 3,
+                                        3, 3, 2, 1, 1, 1, 2, 2};
+        static const int order_j[16] = {0, 1, 2, 3, 3, 3, 3, 2,
+                                        1, 0, 0, 0, 1, 2, 2, 1};
+        const int resolution = 6;
+
+        while (bit + (size_t)bits_flag < buffer.size * 8u &&
+               vertex_count + (size_t)((resolution + 1) * (resolution + 1)) <=
+                   QW_PDF_VIEW_MESH_MAX_VERTICES) {
+            uint32_t flag;
+            double grid[4][4][2];
+            double colours[4][3];
+            size_t point;
+            size_t row;
+            size_t column;
+            size_t base;
+            int corner;
+
+            if (!qw_pdf_view_bits(buffer.data, buffer.size, &bit, bits_flag,
+                                  &flag)) {
+                break;
+            }
+            if (flag != 0u) {
+                break;
+            }
+            for (point = 0u; point < 16u; ++point) {
+                uint32_t raw_x;
+                uint32_t raw_y;
+                if (!qw_pdf_view_bits(buffer.data, buffer.size, &bit,
+                                      bits_coordinate, &raw_x) ||
+                    !qw_pdf_view_bits(buffer.data, buffer.size, &bit,
+                                      bits_coordinate, &raw_y)) {
+                    break;
+                }
+                grid[order_i[point]][order_j[point]][0] =
+                    qw_pdf_view_mesh_decode(raw_x, bits_coordinate, ranges[0],
+                                            ranges[1]);
+                grid[order_i[point]][order_j[point]][1] =
+                    qw_pdf_view_mesh_decode(raw_y, bits_coordinate, ranges[2],
+                                            ranges[3]);
+            }
+            if (point < 16u) {
+                break;
+            }
+            for (corner = 0; corner < 4; ++corner) {
+                double components_value[4];
+                size_t c;
+                for (c = 0u; c < components; ++c) {
+                    uint32_t raw;
+                    if (!qw_pdf_view_bits(buffer.data, buffer.size, &bit,
+                                          bits_component, &raw)) {
+                        break;
+                    }
+                    components_value[c] = qw_pdf_view_mesh_decode(
+                        raw, bits_component, ranges[4u + 2u * c],
+                        ranges[4u + 2u * c + 1u]);
+                }
+                if (c < components) {
+                    break;
+                }
+                qw_pdf_view_mesh_colour(components_value, components,
+                                        colours[corner]);
+            }
+            if (corner < 4) {
+                break;
+            }
+            bit = (bit + 7u) & ~(size_t)7u;
+            base = vertex_count;
+            for (row = 0u; row <= (size_t)resolution; ++row) {
+                double v = (double)row / (double)resolution;
+                double bv[4];
+                size_t c;
+                bv[0] = (1.0 - v) * (1.0 - v) * (1.0 - v);
+                bv[1] = 3.0 * (1.0 - v) * (1.0 - v) * v;
+                bv[2] = 3.0 * (1.0 - v) * v * v;
+                bv[3] = v * v * v;
+                for (column = 0u; column <= (size_t)resolution; ++column) {
+                    double u = (double)column / (double)resolution;
+                    double bu[4];
+                    QwPdfViewMeshVertex *vertex = &vertices[vertex_count];
+                    bu[0] = (1.0 - u) * (1.0 - u) * (1.0 - u);
+                    bu[1] = 3.0 * (1.0 - u) * (1.0 - u) * u;
+                    bu[2] = 3.0 * (1.0 - u) * u * u;
+                    bu[3] = u * u * u;
+                    vertex->x = 0.0;
+                    vertex->y = 0.0;
+                    for (c = 0u; c < 4u; ++c) {
+                        size_t d;
+                        for (d = 0u; d < 4u; ++d) {
+                            double weight = bu[c] * bv[d];
+                            vertex->x += weight * grid[c][d][0];
+                            vertex->y += weight * grid[c][d][1];
+                        }
+                    }
                     for (c = 0u; c < 3u; ++c) {
                         double tl = colours[0][c];
                         double tr = colours[1][c];
