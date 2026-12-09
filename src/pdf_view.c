@@ -4000,6 +4000,114 @@ QwStatus qw_pdf_view_extgstate_in_scope(const QwPdfViewDoc *doc,
     return QW_STATUS_OK;
 }
 
+
+QwStatus qw_pdf_view_font_program(const QwPdfViewDoc *doc, size_t page_index,
+                                  const char *font_name,
+                                  QwPdfViewFontProgram *out_program) {
+    QwPdfViewScope *scope = NULL;
+    QwPdfObj *fonts;
+    QwPdfObj *font = NULL;
+    QwPdfObj *descriptor;
+    QwPdfObj *stream = NULL;
+    QwBuffer buffer;
+    QwError error;
+    QwStatus status;
+    size_t i;
+    const char *key;
+    int is_cff = 0;
+
+    if (doc == NULL || doc->document == NULL || font_name == NULL ||
+        out_program == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    status = qw_pdf_view_scope_page(doc, page_index, &scope);
+    if (status != QW_STATUS_OK) {
+        return status;
+    }
+    fonts = qw_pdf_resolve(doc->document,
+                           qw_pdf_dict_get(doc->document, scope->resources,
+                                           "Font"));
+    if (fonts == NULL || fonts->kind != QW_PDF_DICT) {
+        qw_pdf_view_scope_free(scope);
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    for (i = 0u; i < fonts->value.dict.count; ++i) {
+        QwPdfObj *candidate = qw_pdf_resolve(
+            doc->document, fonts->value.dict.entries[i].value);
+        const char *base;
+        if (strcmp(fonts->value.dict.entries[i].key, font_name) == 0) {
+            font = candidate;
+            break;
+        }
+        base = candidate != NULL && candidate->kind == QW_PDF_DICT
+                   ? qw_pdf_obj_name(
+                         doc->document,
+                         qw_pdf_dict_get(doc->document, candidate, "BaseFont"))
+                   : NULL;
+        if (base != NULL && strcmp(base, font_name) == 0) {
+            font = candidate;
+            break;
+        }
+    }
+    if (font == NULL || font->kind != QW_PDF_DICT) {
+        qw_pdf_view_scope_free(scope);
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    descriptor = qw_pdf_resolve(
+        doc->document, qw_pdf_dict_get(doc->document, font, "FontDescriptor"));
+    if (descriptor == NULL || descriptor->kind != QW_PDF_DICT) {
+        qw_pdf_view_scope_free(scope);
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    for (i = 0u; i < 3u; ++i) {
+        key = i == 0u ? "FontFile2" : (i == 1u ? "FontFile3" : "FontFile");
+        stream = qw_pdf_resolve(doc->document,
+                                qw_pdf_dict_get(doc->document, descriptor, key));
+        if (stream != NULL && stream->kind == QW_PDF_STREAM) {
+            is_cff = i == 1u ? 1 : 0;
+            break;
+        }
+        stream = NULL;
+    }
+    if (stream == NULL) {
+        qw_pdf_view_scope_free(scope);
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    qw_error_clear(&error);
+    qw_buffer_init(&buffer);
+    status = qw_pdf_stream_decode(doc->document, stream, &buffer, &error);
+    if (status != QW_STATUS_OK) {
+        qw_buffer_free(&buffer);
+        qw_pdf_view_scope_free(scope);
+        return status;
+    }
+    {
+        uint8_t *copy = (uint8_t *)qw_arena_alloc(
+            doc->arena, buffer.size == 0u ? 1u : buffer.size, 1);
+        if (copy == NULL) {
+            qw_buffer_free(&buffer);
+            qw_pdf_view_scope_free(scope);
+            return QW_STATUS_ERR_OUT_OF_MEMORY;
+        }
+        if (buffer.size != 0u) {
+            memcpy(copy, buffer.data, buffer.size);
+        }
+        memset(out_program, 0, sizeof(*out_program));
+        out_program->struct_size = sizeof(*out_program);
+        out_program->data = copy;
+        out_program->size = buffer.size;
+        out_program->is_cff = is_cff;
+        out_program->units_per_em =
+            is_cff ? 0u : qw_pdf_glyph_units_per_em(copy, buffer.size);
+    }
+    qw_buffer_free(&buffer);
+    qw_pdf_view_scope_free(scope);
+    return QW_STATUS_OK;
+}
+
 QwPdfViewAction qw_pdf_view_status_action(QwStatus status) {
     switch (status) {
     case QW_STATUS_OK:

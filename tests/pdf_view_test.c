@@ -365,6 +365,16 @@ static void test_fonts(void) {
         }
     }
     check(named > 0, "at least one font is named");
+    if (fonts.count > 0u && fonts.items[0].name != NULL) {
+        QwPdfViewFontProgram program;
+        memset(&program, 0, sizeof(program));
+        check(qw_pdf_view_font_program(doc, 0u, fonts.items[0].name,
+                                       &program) == QW_STATUS_OK,
+              "font program is available");
+        check(program.size > 0u, "font program has bytes");
+        check(program.size > 0u, "font program has bytes");
+        check(program.is_cff == 1, "CFF program is flagged");
+    }
     qw_pdf_view_page_fonts_free(&fonts);
     check(fonts.items == NULL && fonts.count == 0u, "font free clears");
     qw_pdf_view_page_fonts_free(NULL);

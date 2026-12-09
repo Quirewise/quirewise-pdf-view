@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.22.0 - 2026-12-09
+
+- Font programs: qw_pdf_view_font_program() returns the decoded
+  FontFile/FontFile2/FontFile3 bytes, the CFF flag and TrueType
+  units-per-em (Type0 descendant descriptors supported). ABI 19.
+
+
 ## 0.21.0 - 2026-12-09
 
 - ExtGState lookup: qw_pdf_view_extgstate_in_scope() exposes /ca, /CA,
