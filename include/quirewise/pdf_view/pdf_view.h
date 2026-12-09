@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 11u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 12u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -251,14 +251,22 @@ QW_API void qw_pdf_view_page_annotations_free(
  * v1 understands axial (type 2: x0 y0 x1 y1) and radial (type 3: x0 y0 r0 x1 y1
  * r1) shadings with an exponential function (type 2): a ramp between two RGB
  * colours. Everything else sets has_ramp = 0. */
+#define QW_PDF_VIEW_MAX_STOPS 16u
+
 typedef struct QwPdfViewShading {
     int type;             /* PDF /ShadingType (2 = axial, 3 = radial) */
     double coords[6];     /* axial: x0 y0 x1 y1; radial: x0 y0 r0 x1 y1 r1 */
     int extend[2];        /* /Extend flags */
-    double c0[3];         /* start colour, 0..1 RGB */
-    double c1[3];         /* end colour, 0..1 RGB */
+    double c0[3];         /* start colour, 0..1 RGB (type 2 function) */
+    double c1[3];         /* end colour, 0..1 RGB (type 2 function) */
     double exponent;      /* /N of the type 2 function */
-    int has_ramp;         /* 1 when c0/c1/exponent are filled */
+    int has_ramp;         /* 1 when a usable ramp is available */
+    /* Piecewise ramp; a type 2 function yields two stops, a type 3 stitching
+     * function yields stops at every segment boundary (duplicate t values
+     * encode hard transitions). Only linear sub-functions (/N == 1) are used. */
+    int stop_count;
+    double stop_t[QW_PDF_VIEW_MAX_STOPS];
+    double stop_rgb[QW_PDF_VIEW_MAX_STOPS][3];
 } QwPdfViewShading;
 
 /* A tiling pattern reduced to what the display list can express. v1 accepts

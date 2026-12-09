@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0 - 2026-12-09
+
+- Shading ramps become explicit: every supported shading carries up to 16
+  stops (t, RGB). A type 2 function yields two stops; a type 3 stitching
+  function yields one pair per linear segment, and its endpoint colours are
+  mirrored into c0/c1 for consumers that only read those. ABI 12.
+
+
 ## 0.11.0 - 2026-12-09
 
 - Tiling patterns (PatternType 1): qw_pdf_view_pattern_in_scope() exposes

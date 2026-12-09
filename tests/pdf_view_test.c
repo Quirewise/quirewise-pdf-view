@@ -730,6 +730,42 @@ static void test_pattern(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_stitched_shading(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("shading-stitched.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewScope *scope = NULL;
+    QwPdfViewShading shading;
+
+    check(bytes != NULL, "stitched fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "stitched document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    check(qw_pdf_view_scope_page(doc, 0u, &scope) == QW_STATUS_OK,
+          "stitched page scope");
+    memset(&shading, 0, sizeof(shading));
+    check(qw_pdf_view_shading_in_scope(doc, scope, "Sh3", &shading) ==
+              QW_STATUS_OK,
+          "stitched resolves");
+    check(shading.has_ramp == 1, "stitched ramp");
+    check(shading.stop_count == 3, "three stops");
+    if (shading.stop_count == 3) {
+        check(shading.stop_t[0] == 0.0 && shading.stop_t[1] == 0.5 &&
+                  shading.stop_t[2] == 1.0,
+              "stop positions");
+        check(shading.stop_rgb[0][0] == 1.0 &&
+                  shading.stop_rgb[1][1] == 1.0 &&
+                  shading.stop_rgb[2][2] == 1.0,
+              "stop colours");
+    }
+    qw_pdf_view_scope_free(scope);
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -745,6 +781,7 @@ int main(void) {
     test_shading();
     test_radial_shading();
     test_pattern();
+    test_stitched_shading();
     test_budget();
     test_action_mapping();
     test_file_and_errors();
