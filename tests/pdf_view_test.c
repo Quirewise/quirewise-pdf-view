@@ -864,6 +864,40 @@ static void test_inline_images(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_mesh(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("mesh-gouraud.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewScope *scope = NULL;
+    QwPdfViewMesh mesh;
+
+    check(bytes != NULL, "mesh fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "mesh document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    check(qw_pdf_view_scope_page(doc, 0u, &scope) == QW_STATUS_OK,
+          "mesh page scope");
+    memset(&mesh, 0, sizeof(mesh));
+    check(qw_pdf_view_mesh_in_scope(doc, scope, "M1", &mesh) ==
+              QW_STATUS_OK,
+          "mesh resolves");
+    check(mesh.type == 4, "mesh type");
+    check(mesh.vertex_count == 3u, "three vertices");
+    check(mesh.triangle_count == 1u, "one triangle");
+    check(mesh.vertices != NULL && mesh.vertices[1].x == 10.0,
+          "vertex position");
+    check(mesh.vertices[0].rgb[0] == 1.0 && mesh.vertices[2].rgb[2] == 1.0,
+          "vertex colours");
+    qw_pdf_view_mesh_free(&mesh);
+    check(mesh.vertices == NULL && mesh.triangle_count == 0u, "mesh free");
+    qw_pdf_view_scope_free(scope);
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -883,6 +917,7 @@ int main(void) {
     test_sampled_shading();
     test_uncolored_pattern();
     test_inline_images();
+    test_mesh();
     test_budget();
     test_action_mapping();
     test_file_and_errors();

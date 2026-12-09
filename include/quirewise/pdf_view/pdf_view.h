@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 14u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 15u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -307,6 +307,38 @@ typedef struct QwPdfViewPattern {
     const uint8_t *content; /* borrowed decoded tile content */
     size_t content_size;
 } QwPdfViewPattern;
+
+/* Gouraud-shaded triangle mesh (ShadingType 4). Vertices carry position and an
+ * RGB colour; triangles index into the vertex array. */
+typedef struct QwPdfViewMeshVertex {
+    double x;
+    double y;
+    double rgb[3];
+} QwPdfViewMeshVertex;
+
+typedef struct QwPdfViewMeshTriangle {
+    uint32_t v0;
+    uint32_t v1;
+    uint32_t v2;
+} QwPdfViewMeshTriangle;
+
+typedef struct QwPdfViewMesh {
+    int type;              /* /ShadingType (4) */
+    QwPdfViewMeshVertex *vertices;   /* malloc-owned */
+    size_t vertex_count;
+    QwPdfViewMeshTriangle *triangles; /* malloc-owned */
+    size_t triangle_count;
+} QwPdfViewMesh;
+
+/* Parses a free-form Gouraud mesh shading from the scope's /Shading dict.
+ * Returns ERR_UNSUPPORTED for other shading types or invalid data. */
+QW_API QwStatus qw_pdf_view_mesh_in_scope(const QwPdfViewDoc *doc,
+                                          const QwPdfViewScope *scope,
+                                          const char *name,
+                                          QwPdfViewMesh *out_mesh);
+
+/* Releases a mesh. NULL is accepted. */
+QW_API void qw_pdf_view_mesh_free(QwPdfViewMesh *mesh);
 
 /* Resolves the pattern named `name` in the scope's /Pattern dictionary. */
 QW_API QwStatus qw_pdf_view_pattern_in_scope(const QwPdfViewDoc *doc,

@@ -2157,12 +2157,35 @@ static int qw_pdf_view_shading_sampled(QwPdfDocument *document,
     return shading->stop_count >= 2;
 }
 
+
+static QwPdfObj *qw_pdf_view_scope_shading_dict(QwPdfDocument *document,
+                                                QwPdfObj *resources,
+                                                const char *name) {
+    QwPdfObj *shadings;
+    size_t i;
+
+    if (resources == NULL || resources->kind != QW_PDF_DICT) {
+        return NULL;
+    }
+    shadings = qw_pdf_resolve(document,
+                              qw_pdf_dict_get(document, resources, "Shading"));
+    if (shadings == NULL || shadings->kind != QW_PDF_DICT) {
+        return NULL;
+    }
+    for (i = 0u; i < shadings->value.dict.count; ++i) {
+        if (strcmp(shadings->value.dict.entries[i].key, name) == 0) {
+            return qw_pdf_resolve(document,
+                                  shadings->value.dict.entries[i].value);
+        }
+    }
+    return NULL;
+}
+
 QwStatus qw_pdf_view_shading_in_scope(const QwPdfViewDoc *doc,
                                       const QwPdfViewScope *scope,
                                       const char *name,
                                       QwPdfViewShading *out_shading) {
     QwPdfObj *resources;
-    QwPdfObj *shadings;
     QwPdfObj *shading;
     QwPdfObj *coords;
     QwPdfObj *extend;
@@ -2183,21 +2206,9 @@ QwStatus qw_pdf_view_shading_in_scope(const QwPdfViewDoc *doc,
     if (resources == NULL || resources->kind != QW_PDF_DICT) {
         return QW_STATUS_ERR_UNSUPPORTED;
     }
-    shadings = qw_pdf_resolve(doc->document,
-                              qw_pdf_dict_get(doc->document, resources,
-                                              "Shading"));
-    if (shadings == NULL || shadings->kind != QW_PDF_DICT) {
-        return QW_STATUS_ERR_UNSUPPORTED;
-    }
-    shading = NULL;
-    for (i = 0u; i < shadings->value.dict.count; ++i) {
-        if (strcmp(shadings->value.dict.entries[i].key, name) == 0) {
-            shading = qw_pdf_resolve(doc->document,
-                                     shadings->value.dict.entries[i].value);
-            break;
-        }
-    }
-    if (shading == NULL || shading->kind != QW_PDF_DICT) {
+    shading = qw_pdf_view_scope_shading_dict(doc->document, resources, name);
+    if (shading == NULL ||
+        (shading->kind != QW_PDF_DICT && shading->kind != QW_PDF_STREAM)) {
         return QW_STATUS_ERR_UNSUPPORTED;
     }
     memset(out_shading, 0, sizeof(*out_shading));
@@ -2737,6 +2748,240 @@ void qw_pdf_view_page_inline_images_free(
     }
     free(images->items);
     memset(images, 0, sizeof(*images));
+}
+
+
+#define QW_PDF_VIEW_MESH_MAX_VERTICES 4096u
+
+static int qw_pdf_view_bits(const uint8_t *data, size_t size, size_t *bit,
+                            int count, uint32_t *out) {
+    uint32_t value = 0u;
+    int i;
+    for (i = 0; i < count; ++i) {
+        size_t index = *bit >> 3;
+        if (index >= size) {
+            return 0;
+        }
+        value = (value << 1) |
+                ((uint32_t)(data[index] >> (7u - (*bit & 7u))) & 1u);
+        ++*bit;
+    }
+    *out = value;
+    return 1;
+}
+
+static double qw_pdf_view_mesh_decode(uint32_t raw, int bits, double low,
+                                      double high) {
+    double maximum = bits >= 32 ? 4294967295.0 : (double)((1ull << bits) - 1ull);
+    return low + (double)raw / maximum * (high - low);
+}
+
+static void qw_pdf_view_mesh_colour(const double *components, size_t count,
+                                    double rgb[3]) {
+    if (count == 1u) {
+        rgb[0] = components[0];
+        rgb[1] = components[0];
+        rgb[2] = components[0];
+    } else if (count == 3u) {
+        rgb[0] = components[0];
+        rgb[1] = components[1];
+        rgb[2] = components[2];
+    } else {
+        rgb[0] = (1.0 - components[0]) * (1.0 - components[3]);
+        rgb[1] = (1.0 - components[1]) * (1.0 - components[3]);
+        rgb[2] = (1.0 - components[2]) * (1.0 - components[3]);
+    }
+}
+
+QwStatus qw_pdf_view_mesh_in_scope(const QwPdfViewDoc *doc,
+                                   const QwPdfViewScope *scope,
+                                   const char *name,
+                                   QwPdfViewMesh *out_mesh) {
+    QwPdfObj *shading;
+    QwPdfObj *decode;
+    QwBuffer buffer;
+    QwError error;
+    size_t bit = 0u;
+    int bits_coordinate;
+    int bits_component;
+    int bits_flag;
+    size_t components;
+    size_t vertex_count = 0u;
+    size_t triangle_count = 0u;
+    QwPdfViewMeshVertex *vertices;
+    QwPdfViewMeshTriangle *triangles;
+    double ranges[16];
+    size_t range_count;
+    size_t pending[3];
+    size_t pending_count = 0u;
+
+    if (doc == NULL || doc->document == NULL || scope == NULL ||
+        name == NULL || out_mesh == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    if (scope->doc != doc) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    shading = qw_pdf_view_scope_shading_dict(doc->document, scope->resources,
+                                             name);
+    if (shading == NULL) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    if ((int)qw_pdf_obj_int(doc->document,
+                            qw_pdf_dict_get(doc->document, shading,
+                                            "ShadingType"), 0) != 4) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    {
+        QwPdfObj *color_space = qw_pdf_resolve(
+            doc->document, qw_pdf_dict_get(doc->document, shading,
+                                           "ColorSpace"));
+        const char *cs_name = qw_pdf_obj_name(doc->document, color_space);
+        if (cs_name == NULL) {
+            return QW_STATUS_ERR_UNSUPPORTED;
+        }
+        if (strcmp(cs_name, "DeviceRGB") == 0 ||
+            strcmp(cs_name, "CalRGB") == 0) {
+            components = 3u;
+        } else if (strcmp(cs_name, "DeviceGray") == 0 ||
+                   strcmp(cs_name, "CalGray") == 0) {
+            components = 1u;
+        } else if (strcmp(cs_name, "DeviceCMYK") == 0) {
+            components = 4u;
+        } else {
+            return QW_STATUS_ERR_UNSUPPORTED;
+        }
+    }
+    bits_coordinate = (int)qw_pdf_obj_int(
+        doc->document, qw_pdf_dict_get(doc->document, shading,
+                                       "BitsPerCoordinate"), 0);
+    bits_component = (int)qw_pdf_obj_int(
+        doc->document, qw_pdf_dict_get(doc->document, shading,
+                                       "BitsPerComponent"), 0);
+    bits_flag = (int)qw_pdf_obj_int(
+        doc->document, qw_pdf_dict_get(doc->document, shading,
+                                       "BitsPerFlag"), 0);
+    if (bits_coordinate <= 0 || bits_coordinate > 32 ||
+        bits_component <= 0 || bits_component > 32 || bits_flag <= 0 ||
+        bits_flag > 8) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    decode = qw_pdf_resolve(doc->document,
+                            qw_pdf_dict_get(doc->document, shading,
+                                            "Decode"));
+    range_count = 0u;
+    if (decode != NULL && decode->kind == QW_PDF_ARRAY) {
+        range_count = decode->value.array.count;
+        if (range_count > 16u) range_count = 16u;
+        for (size_t r = 0u; r < range_count; ++r) {
+            ranges[r] = qw_pdf_obj_number(
+                doc->document, qw_pdf_array_get(doc->document, decode, r), 0.0);
+        }
+    }
+    if (range_count < 4u + 2u * components) {
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    qw_error_clear(&error);
+    qw_buffer_init(&buffer);
+    if (qw_pdf_stream_decode(doc->document, shading, &buffer, &error) !=
+        QW_STATUS_OK) {
+        qw_buffer_free(&buffer);
+        return QW_STATUS_ERR_DECODE;
+    }
+    vertices = (QwPdfViewMeshVertex *)calloc(QW_PDF_VIEW_MESH_MAX_VERTICES,
+                                             sizeof(QwPdfViewMeshVertex));
+    triangles = (QwPdfViewMeshTriangle *)calloc(QW_PDF_VIEW_MESH_MAX_VERTICES,
+                                                sizeof(QwPdfViewMeshTriangle));
+    if (vertices == NULL || triangles == NULL) {
+        free(vertices);
+        free(triangles);
+        qw_buffer_free(&buffer);
+        return QW_STATUS_ERR_OUT_OF_MEMORY;
+    }
+    while (bit + (size_t)bits_flag < buffer.size * 8u) {
+        uint32_t flag;
+        uint32_t raw;
+        double component_values[4];
+        QwPdfViewMeshVertex vertex;
+        size_t c;
+        size_t index;
+
+        if (!qw_pdf_view_bits(buffer.data, buffer.size, &bit, bits_flag,
+                              &flag)) {
+            break;
+        }
+        if (flag > 2u || vertex_count >= QW_PDF_VIEW_MESH_MAX_VERTICES) {
+            break;
+        }
+        if (!qw_pdf_view_bits(buffer.data, buffer.size, &bit,
+                              bits_coordinate, &raw)) {
+            break;
+        }
+        vertex.x = qw_pdf_view_mesh_decode(raw, bits_coordinate, ranges[0],
+                                           ranges[1]);
+        if (!qw_pdf_view_bits(buffer.data, buffer.size, &bit,
+                              bits_coordinate, &raw)) {
+            break;
+        }
+        vertex.y = qw_pdf_view_mesh_decode(raw, bits_coordinate, ranges[2],
+                                           ranges[3]);
+        for (c = 0u; c < components; ++c) {
+            if (!qw_pdf_view_bits(buffer.data, buffer.size, &bit,
+                                  bits_component, &raw)) {
+                break;
+            }
+            component_values[c] = qw_pdf_view_mesh_decode(
+                raw, bits_component, ranges[4u + 2u * c],
+                ranges[4u + 2u * c + 1u]);
+        }
+        if (c < components) {
+            break;
+        }
+        qw_pdf_view_mesh_colour(component_values, components, vertex.rgb);
+        index = vertex_count;
+        vertices[vertex_count++] = vertex;
+
+        if (pending_count < 3u) {
+            pending[pending_count++] = index;
+        }
+        if (pending_count == 3u) {
+            triangles[triangle_count].v0 = (uint32_t)pending[0];
+            triangles[triangle_count].v1 = (uint32_t)pending[1];
+            triangles[triangle_count].v2 = (uint32_t)pending[2];
+            ++triangle_count;
+            if (flag == 0u) {
+                pending_count = 0u;
+            } else {
+                pending[0] = pending[1];
+                pending[1] = pending[2];
+                pending_count = 2u;
+            }
+        }
+    }
+    qw_buffer_free(&buffer);
+    if (triangle_count == 0u) {
+        free(vertices);
+        free(triangles);
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    out_mesh->type = 4;
+    out_mesh->vertices = vertices;
+    out_mesh->vertex_count = vertex_count;
+    out_mesh->triangles = triangles;
+    out_mesh->triangle_count = triangle_count;
+    return QW_STATUS_OK;
+}
+
+void qw_pdf_view_mesh_free(QwPdfViewMesh *mesh) {
+    if (mesh == NULL) {
+        return;
+    }
+    free(mesh->vertices);
+    free(mesh->triangles);
+    memset(mesh, 0, sizeof(*mesh));
 }
 
 QwPdfViewAction qw_pdf_view_status_action(QwStatus status) {

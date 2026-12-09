@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.0 - 2026-12-09
+
+- Free-form Gouraud meshes: qw_pdf_view_mesh_in_scope() parses ShadingType 4
+  streams (bit-packed flags/coordinates/components, /Decode) into vertices
+  with RGB and triangle indices; qw_pdf_view_mesh_free() releases it (ABI 15).
+  Shading streams are now also accepted by the ramp lookup.
+
+
 ## 0.14.0 - 2026-12-09
 
 - Inline images: qw_pdf_view_page_inline_images() scans the decoded page
