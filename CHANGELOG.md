@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.31.1 - 2026-12-10
+
+- Fix: Type0 CFF text runs resolve CIDs through the CFF charset
+  (qw_pdf_cff_gid_for_cid) instead of assuming GID == CID.
+
+
 ## 0.31.0 - 2026-12-10
 
 - Scope-aware text runs: qw_pdf_view_font_program_in_scope() and

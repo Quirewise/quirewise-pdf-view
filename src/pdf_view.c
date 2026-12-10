@@ -4362,7 +4362,8 @@ QwStatus qw_pdf_view_text_run_in_scope(
         if (type0) {
             code = ((uint32_t)text[i * 2u] << 8) | text[i * 2u + 1u];
             if (out_program->is_cff) {
-                gid = code;
+                qw_pdf_cff_gid_for_cid(out_program->data, out_program->size,
+                                       code, &gid);
             } else {
                 QwPdfObj *descendants = qw_pdf_resolve(
                     doc->document,
