@@ -1115,6 +1115,37 @@ static void test_mesh_tensor(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_font_differences(void) {
+    size_t size = 0;
+    unsigned char *bytes = read_fixture("font-differences.pdf", &size);
+    QwPdfViewDoc *doc = NULL;
+    uint32_t codepoint = 0u;
+
+    check(bytes != NULL, "differences fixture present");
+    if (bytes == NULL) return;
+    check(qw_pdf_view_open_memory(bytes, size, NULL, &doc, NULL) ==
+              QW_STATUS_OK,
+          "differences document opens");
+    free(bytes);
+    if (doc == NULL) return;
+    check(qw_pdf_view_font_unicode(doc, 0u, "F1", 65u, &codepoint) ==
+              QW_STATUS_OK,
+          "differences code resolves");
+    check(codepoint == 0xE9u, "Differences maps A to eacute");
+    codepoint = 0u;
+    check(qw_pdf_view_font_unicode(doc, 0u, "F1", 66u, &codepoint) ==
+              QW_STATUS_OK,
+          "uniXXXX code resolves");
+    check(codepoint == 0x4E2Du, "uni4E2D maps to the CJK scalar");
+    codepoint = 0u;
+    check(qw_pdf_view_font_unicode(doc, 0u, "F1", 128u, &codepoint) ==
+              QW_STATUS_OK,
+          "WinAnsi base code resolves");
+    check(codepoint == 0x20ACu, "WinAnsi 128 is the euro sign");
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -1122,6 +1153,7 @@ int main(void) {
     test_text_layer();
     test_image_blobs();
     test_fonts();
+    test_font_differences();
     test_page_content();
     test_text_width();
     test_form_xobjects();

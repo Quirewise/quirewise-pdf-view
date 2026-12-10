@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.26.0 - 2026-12-10
+
+- Simple-font code mapping: qw_pdf_view_font_unicode() resolves a
+  character code through /Encoding (base encoding + /Differences) and
+  /ToUnicode (ABI 23). Added a /Differences fixture and test.
+
+
 ## 0.25.0 - 2026-12-10
 
 - Soft masks: qw_pdf_view_soft_mask() returns the /SMask form content,

@@ -4139,6 +4139,26 @@ QwStatus qw_pdf_view_soft_mask(const QwPdfViewDoc *doc, size_t page_index,
     return QW_STATUS_OK;
 }
 
+
+QwStatus qw_pdf_view_font_unicode(const QwPdfViewDoc *doc, size_t page_index,
+                                  const char *font_name, uint32_t code,
+                                  uint32_t *out_codepoint) {
+    QwPdfViewScope *scope = NULL;
+    QwPdfObj *font = NULL;
+    QwStatus status;
+
+    if (out_codepoint == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    status = qw_pdf_view_font_lookup(doc, page_index, font_name, &scope, &font);
+    if (status != QW_STATUS_OK) {
+        return status;
+    }
+    status = qw_pdf_font_code_unicode(doc->document, font, code, out_codepoint);
+    qw_pdf_view_scope_free(scope);
+    return status;
+}
+
 QwStatus qw_pdf_view_font_advance(const QwPdfViewDoc *doc, size_t page_index,
                                   const char *font_name, uint32_t code,
                                   uint16_t *out_advance) {
