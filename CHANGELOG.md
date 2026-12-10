@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.24.0 - 2026-12-10
+
+- Type0 fonts: qw_pdf_view_font_is_type0() and
+  qw_pdf_view_font_cid_gid() (CIDToGIDMap stream or Identity). ABI 21.
+  font_program() now falls back to DescendantFonts descriptors.
+
+
 ## 0.23.0 - 2026-12-10
 
 - Font advances: qw_pdf_view_font_advance() returns the 1000/em width

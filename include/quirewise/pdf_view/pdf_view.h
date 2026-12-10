@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 20u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 21u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -433,6 +433,19 @@ typedef struct QwPdfViewFontProgram {
     int is_cff;             /* 1 for CFF/OpenType outlines (FontFile3) */
     uint16_t units_per_em;  /* TrueType units per em; 0 for CFF */
 } QwPdfViewFontProgram;
+
+/* 1 when the page font is Type0 (composite, 2-byte codes under Identity-H). */
+QW_API QwStatus qw_pdf_view_font_is_type0(const QwPdfViewDoc *doc,
+                                          size_t page_index,
+                                          const char *font_name,
+                                          int *out_is_type0);
+
+/* Maps a Type0 character code (CID) to a glyph id through /CIDToGIDMap;
+ * Identity is assumed when the map is absent or named Identity. */
+QW_API QwStatus qw_pdf_view_font_cid_gid(const QwPdfViewDoc *doc,
+                                         size_t page_index,
+                                         const char *font_name, uint32_t cid,
+                                         uint32_t *out_gid);
 
 /* Advance width of one character code in 1000/em units, from the font's
  * /Widths (simple fonts) or the Type0 descendant's /W and /DW. */

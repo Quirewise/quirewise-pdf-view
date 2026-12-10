@@ -3937,6 +3937,84 @@ static QwStatus qw_pdf_view_font_lookup(const QwPdfViewDoc *doc,
                                         QwPdfViewScope **out_scope,
                                         QwPdfObj **out_font);
 
+
+QwStatus qw_pdf_view_font_is_type0(const QwPdfViewDoc *doc, size_t page_index,
+                                   const char *font_name, int *out_is_type0) {
+    QwPdfViewScope *scope = NULL;
+    QwPdfObj *font = NULL;
+    const char *subtype;
+    QwStatus status;
+
+    if (out_is_type0 == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    status = qw_pdf_view_font_lookup(doc, page_index, font_name, &scope, &font);
+    if (status != QW_STATUS_OK) {
+        return status;
+    }
+    subtype = qw_pdf_obj_name(doc->document,
+                              qw_pdf_dict_get(doc->document, font, "Subtype"));
+    *out_is_type0 = subtype != NULL && strcmp(subtype, "Type0") == 0;
+    qw_pdf_view_scope_free(scope);
+    return QW_STATUS_OK;
+}
+
+QwStatus qw_pdf_view_font_cid_gid(const QwPdfViewDoc *doc, size_t page_index,
+                                  const char *font_name, uint32_t cid,
+                                  uint32_t *out_gid) {
+    QwPdfViewScope *scope = NULL;
+    QwPdfObj *font = NULL;
+    QwPdfObj *child = NULL;
+    QwPdfObj *descendants;
+    QwPdfObj *map;
+    QwStatus status;
+
+    if (out_gid == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    status = qw_pdf_view_font_lookup(doc, page_index, font_name, &scope, &font);
+    if (status != QW_STATUS_OK) {
+        return status;
+    }
+    descendants = qw_pdf_resolve(
+        doc->document, qw_pdf_dict_get(doc->document, font, "DescendantFonts"));
+    if (descendants != NULL && descendants->kind == QW_PDF_ARRAY &&
+        descendants->value.array.count > 0u) {
+        child = qw_pdf_resolve(doc->document,
+                               descendants->value.array.items[0]);
+    }
+    if (child == NULL || child->kind != QW_PDF_DICT) {
+        qw_pdf_view_scope_free(scope);
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    map = qw_pdf_resolve(doc->document,
+                         qw_pdf_dict_get(doc->document, child, "CIDToGIDMap"));
+    if (map != NULL && map->kind == QW_PDF_STREAM) {
+        QwBuffer buffer;
+        QwError error;
+        qw_error_clear(&error);
+        qw_buffer_init(&buffer);
+        if (qw_pdf_stream_decode(doc->document, map, &buffer, &error) !=
+            QW_STATUS_OK) {
+            qw_buffer_free(&buffer);
+            qw_pdf_view_scope_free(scope);
+            return QW_STATUS_ERR_UNSUPPORTED;
+        }
+        if ((size_t)cid * 2u + 2u <= buffer.size) {
+            *out_gid = ((uint32_t)buffer.data[(size_t)cid * 2u] << 8) |
+                       buffer.data[(size_t)cid * 2u + 1u];
+        } else {
+            *out_gid = cid;
+        }
+        qw_buffer_free(&buffer);
+        qw_pdf_view_scope_free(scope);
+        return QW_STATUS_OK;
+    }
+    *out_gid = cid;
+    qw_pdf_view_scope_free(scope);
+    return QW_STATUS_OK;
+}
+
 QwStatus qw_pdf_view_font_advance(const QwPdfViewDoc *doc, size_t page_index,
                                   const char *font_name, uint32_t code,
                                   uint16_t *out_advance) {
@@ -4234,6 +4312,21 @@ QwStatus qw_pdf_view_font_program(const QwPdfViewDoc *doc, size_t page_index,
     }
     descriptor = qw_pdf_resolve(
         doc->document, qw_pdf_dict_get(doc->document, font, "FontDescriptor"));
+    if (descriptor == NULL || descriptor->kind != QW_PDF_DICT) {
+        QwPdfObj *descendants = qw_pdf_resolve(
+            doc->document,
+            qw_pdf_dict_get(doc->document, font, "DescendantFonts"));
+        if (descendants != NULL && descendants->kind == QW_PDF_ARRAY &&
+            descendants->value.array.count > 0u) {
+            QwPdfObj *child = qw_pdf_resolve(
+                doc->document, descendants->value.array.items[0]);
+            if (child != NULL && child->kind == QW_PDF_DICT) {
+                descriptor = qw_pdf_resolve(
+                    doc->document,
+                    qw_pdf_dict_get(doc->document, child, "FontDescriptor"));
+            }
+        }
+    }
     if (descriptor == NULL || descriptor->kind != QW_PDF_DICT) {
         qw_pdf_view_scope_free(scope);
         return QW_STATUS_ERR_UNSUPPORTED;
