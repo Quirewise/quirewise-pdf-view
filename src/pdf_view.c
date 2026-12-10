@@ -706,6 +706,40 @@ static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
         }
     }
     out->data = copy;
+
+    {
+        QwPdfObj *mask = qw_pdf_resolve(
+            document, qw_pdf_stream_dict_get(document, stream, "SMask"));
+        if (mask != NULL && mask->kind == QW_PDF_STREAM) {
+            QwBuffer mask_buffer;
+            QwError mask_error;
+            uint32_t mask_width = (uint32_t)qw_pdf_obj_int(
+                document, qw_pdf_stream_dict_get(document, mask, "Width"), 0);
+            uint32_t mask_height = (uint32_t)qw_pdf_obj_int(
+                document, qw_pdf_stream_dict_get(document, mask, "Height"), 0);
+            int mask_bits = (int)qw_pdf_obj_int(
+                document, qw_pdf_stream_dict_get(document, mask,
+                                                 "BitsPerComponent"), 8);
+            qw_error_clear(&mask_error);
+            qw_buffer_init(&mask_buffer);
+            if (qw_pdf_stream_decode(document, mask, &mask_buffer,
+                                     &mask_error) == QW_STATUS_OK &&
+                mask_bits == 8 && mask_width > 0u && mask_height > 0u &&
+                mask_buffer.size >= (size_t)mask_width * (size_t)mask_height) {
+                uint8_t *mask_copy = (uint8_t *)malloc(
+                    (size_t)mask_width * (size_t)mask_height);
+                if (mask_copy != NULL) {
+                    memcpy(mask_copy, mask_buffer.data,
+                           (size_t)mask_width * (size_t)mask_height);
+                    out->mask = mask_copy;
+                    out->mask_size = (size_t)mask_width * (size_t)mask_height;
+                    out->mask_width = mask_width;
+                    out->mask_height = mask_height;
+                }
+            }
+            qw_buffer_free(&mask_buffer);
+        }
+    }
     out->size = payload_size;
     if (out->name == NULL || out->media_type == NULL) {
         free((void *)out->name);
@@ -724,6 +758,7 @@ void qw_pdf_view_image_free(QwPdfViewImage *image) {
     free((void *)image->name);
     free((void *)image->media_type);
     free((void *)image->data);
+    free((void *)image->mask);
     memset(image, 0, sizeof(*image));
 }
 

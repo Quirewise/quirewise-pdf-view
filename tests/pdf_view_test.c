@@ -1153,7 +1153,7 @@ static void test_font_differences(void) {
         memset(name, 0, sizeof(name));
         check(qw_pdf_view_font_glyph_name(doc, 0u, "F1", 128u, name,
                                           sizeof(name)) == QW_STATUS_OK &&
-                  name[0] != '\\0',
+                  name[0] != '\0',
               "base-encoding glyph name is available");
     }
     qw_pdf_view_close(doc);

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.28.0 - 2026-12-10
+
+- Image /SMask: QwPdfViewImage carries the decoded 8-bit mask
+  (mask/mask_size/mask_width/mask_height), released with the image
+  (ABI 25).
+
+
 ## 0.27.0 - 2026-12-10
 
 - Glyph names: qw_pdf_view_font_glyph_name() resolves a simple-font code
