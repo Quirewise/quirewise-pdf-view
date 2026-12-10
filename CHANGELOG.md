@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.27.0 - 2026-12-10
+
+- Glyph names: qw_pdf_view_font_glyph_name() resolves a simple-font code
+  to its /Differences name or the base encoding's Adobe glyph name
+  (ABI 24). The /Differences fixture asserts "eacute".
+
+
 ## 0.26.0 - 2026-12-10
 
 - Simple-font code mapping: qw_pdf_view_font_unicode() resolves a

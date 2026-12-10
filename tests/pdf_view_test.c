@@ -1143,6 +1143,19 @@ static void test_font_differences(void) {
               QW_STATUS_OK,
           "WinAnsi base code resolves");
     check(codepoint == 0x20ACu, "WinAnsi 128 is the euro sign");
+    {
+        char name[64];
+        memset(name, 0, sizeof(name));
+        check(qw_pdf_view_font_glyph_name(doc, 0u, "F1", 65u, name,
+                                          sizeof(name)) == QW_STATUS_OK,
+              "glyph name is available");
+        check(strcmp(name, "eacute") == 0, "Differences name is eacute");
+        memset(name, 0, sizeof(name));
+        check(qw_pdf_view_font_glyph_name(doc, 0u, "F1", 128u, name,
+                                          sizeof(name)) == QW_STATUS_OK &&
+                  name[0] != '\\0',
+              "base-encoding glyph name is available");
+    }
     qw_pdf_view_close(doc);
 }
 

@@ -4140,6 +4140,28 @@ QwStatus qw_pdf_view_soft_mask(const QwPdfViewDoc *doc, size_t page_index,
 }
 
 
+
+QwStatus qw_pdf_view_font_glyph_name(const QwPdfViewDoc *doc,
+                                     size_t page_index, const char *font_name,
+                                     uint32_t code, char *out,
+                                     size_t capacity) {
+    QwPdfViewScope *scope = NULL;
+    QwPdfObj *font = NULL;
+    QwStatus status;
+
+    if (out == NULL || capacity < 2u) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    status = qw_pdf_view_font_lookup(doc, page_index, font_name, &scope, &font);
+    if (status != QW_STATUS_OK) {
+        return status;
+    }
+    status = qw_pdf_font_code_glyph_name(doc->document, font, code, out,
+                                         capacity);
+    qw_pdf_view_scope_free(scope);
+    return status;
+}
+
 QwStatus qw_pdf_view_font_unicode(const QwPdfViewDoc *doc, size_t page_index,
                                   const char *font_name, uint32_t code,
                                   uint32_t *out_codepoint) {

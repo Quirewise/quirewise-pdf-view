@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 23u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 24u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -458,6 +458,15 @@ QW_API QwStatus qw_pdf_view_font_unicode(const QwPdfViewDoc *doc,
                                          size_t page_index,
                                          const char *font_name, uint32_t code,
                                          uint32_t *out_codepoint);
+
+/* Glyph name for a simple-font code (/Differences name, else the base
+ * encoding's name for the code's Unicode scalar). `out` receives a NUL
+ * terminated name. */
+QW_API QwStatus qw_pdf_view_font_glyph_name(const QwPdfViewDoc *doc,
+                                            size_t page_index,
+                                            const char *font_name,
+                                            uint32_t code, char *out,
+                                            size_t capacity);
 
 /* 1 when the page font is Type0 (composite, 2-byte codes under Identity-H). */
 QW_API QwStatus qw_pdf_view_font_is_type0(const QwPdfViewDoc *doc,
