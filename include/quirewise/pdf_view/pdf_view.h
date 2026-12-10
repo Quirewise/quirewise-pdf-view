@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 21u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 22u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -433,6 +433,24 @@ typedef struct QwPdfViewFontProgram {
     int is_cff;             /* 1 for CFF/OpenType outlines (FontFile3) */
     uint16_t units_per_em;  /* TrueType units per em; 0 for CFF */
 } QwPdfViewFontProgram;
+
+/* Soft mask (/SMask) of an ExtGState: the mask form content and its matrix.
+ * `scope` is an owned scope for the form's resources (free with
+ * qw_pdf_view_scope_free); `luminosity` is 1 for /S /Luminosity, 0 for Alpha. */
+typedef struct QwPdfViewSoftMask {
+    size_t struct_size;
+    const uint8_t *content;
+    size_t size;
+    int has_matrix;
+    double matrix[6];
+    int luminosity;
+    QwPdfViewScope *scope;
+} QwPdfViewSoftMask;
+
+QW_API QwStatus qw_pdf_view_soft_mask(const QwPdfViewDoc *doc,
+                                      size_t page_index,
+                                      const char *extgstate_name,
+                                      QwPdfViewSoftMask *out_mask);
 
 /* 1 when the page font is Type0 (composite, 2-byte codes under Identity-H). */
 QW_API QwStatus qw_pdf_view_font_is_type0(const QwPdfViewDoc *doc,

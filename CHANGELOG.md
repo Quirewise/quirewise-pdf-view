@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.25.0 - 2026-12-10
+
+- Soft masks: qw_pdf_view_soft_mask() returns the /SMask form content,
+  matrix, luminosity flag and an owned resources scope (ABI 22).
+
+
 ## 0.24.0 - 2026-12-10
 
 - Type0 fonts: qw_pdf_view_font_is_type0() and
