@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(QuirewisePdfView VERSION 0.33.0 LANGUAGES C)
+project(QuirewisePdfView VERSION 0.34.0 LANGUAGES C)
 
 # Quirewise PDF view: the application-facing handle layer over quirewise-pdf.
 # It owns document lifetime, page geometry, the encryption state machine and the

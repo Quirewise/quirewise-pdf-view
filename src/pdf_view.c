@@ -1692,6 +1692,38 @@ QwStatus qw_pdf_view_page_forms(const QwPdfViewDoc *doc, size_t index,
             items[count].matrix.f = qw_pdf_obj_number(
                 doc->document, qw_pdf_array_get(doc->document, matrix, 5u), 0.0);
         }
+        {
+            QwPdfObj *group = qw_pdf_resolve(
+                doc->document,
+                qw_pdf_stream_dict_get(doc->document, stream, "Group"));
+            if (group != NULL && group->kind == QW_PDF_DICT) {
+                const char *group_subtype = qw_pdf_obj_name(
+                    doc->document,
+                    qw_pdf_dict_get(doc->document, group, "S"));
+                if (group_subtype != NULL &&
+                    strcmp(group_subtype, "Transparency") == 0) {
+                    items[count].has_group = 1;
+                    {
+                        QwPdfObj *flag = qw_pdf_resolve(
+                            doc->document,
+                            qw_pdf_dict_get(doc->document, group, "I"));
+                        items[count].group_isolated =
+                            flag != NULL && flag->kind == QW_PDF_BOOL &&
+                                    flag->value.boolean
+                                ? 1
+                                : 0;
+                        flag = qw_pdf_resolve(
+                            doc->document,
+                            qw_pdf_dict_get(doc->document, group, "K"));
+                        items[count].group_knockout =
+                            flag != NULL && flag->kind == QW_PDF_BOOL &&
+                                    flag->value.boolean
+                                ? 1
+                                : 0;
+                    }
+                }
+            }
+        }
         bbox = qw_pdf_resolve(doc->document,
                               qw_pdf_stream_dict_get(doc->document, stream,
                                                      "BBox"));

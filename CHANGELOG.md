@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.34.0 - 2026-12-10
+
+- Form XObjects expose their /Group transparency dictionary:
+  has_group, group_isolated (/I) and group_knockout (/K) (ABI 29).
+
+
 ## 0.33.0 - 2026-12-10
 
 - ICC colour conversion for /ICCBased RGB images: parses matrix/TRC
