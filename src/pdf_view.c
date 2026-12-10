@@ -3931,6 +3931,125 @@ QwStatus qw_pdf_view_preferences(const QwPdfViewDoc *doc,
 }
 
 
+
+static QwStatus qw_pdf_view_font_lookup(const QwPdfViewDoc *doc,
+                                        size_t page_index, const char *name,
+                                        QwPdfViewScope **out_scope,
+                                        QwPdfObj **out_font);
+
+QwStatus qw_pdf_view_font_advance(const QwPdfViewDoc *doc, size_t page_index,
+                                  const char *font_name, uint32_t code,
+                                  uint16_t *out_advance) {
+    QwPdfViewScope *scope = NULL;
+    QwPdfObj *font = NULL;
+    QwPdfObj *target;
+    const char *subtype;
+    QwStatus status;
+
+    if (out_advance == NULL || doc == NULL || doc->document == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    status = qw_pdf_view_font_lookup(doc, page_index, font_name, &scope,
+                                     &font);
+    if (status != QW_STATUS_OK) {
+        return status;
+    }
+    target = font;
+    subtype = qw_pdf_obj_name(doc->document,
+                              qw_pdf_dict_get(doc->document, font, "Subtype"));
+    if (subtype != NULL && strcmp(subtype, "Type0") == 0) {
+        QwPdfObj *descendants = qw_pdf_resolve(
+            doc->document,
+            qw_pdf_dict_get(doc->document, font, "DescendantFonts"));
+        QwPdfObj *child = NULL;
+        if (descendants != NULL && descendants->kind == QW_PDF_ARRAY &&
+            descendants->value.array.count > 0u) {
+            child = qw_pdf_resolve(doc->document,
+                                   descendants->value.array.items[0]);
+        }
+        if (child == NULL || child->kind != QW_PDF_DICT) {
+            qw_pdf_view_scope_free(scope);
+            return QW_STATUS_ERR_UNSUPPORTED;
+        }
+        target = child;
+    }
+    if (subtype != NULL && strcmp(subtype, "Type0") == 0) {
+        QwPdfObj *w_array = qw_pdf_resolve(
+            doc->document, qw_pdf_dict_get(doc->document, target, "W"));
+        double default_width = qw_pdf_obj_number(
+            doc->document, qw_pdf_dict_get(doc->document, target, "DW"), 1000.0);
+        *out_advance = (uint16_t)default_width;
+        if (w_array != NULL && w_array->kind == QW_PDF_ARRAY) {
+            size_t i = 0u;
+            while (i < w_array->value.array.count) {
+                QwPdfObj *first_obj = qw_pdf_resolve(
+                    doc->document, w_array->value.array.items[i]);
+                double first = qw_pdf_obj_number(doc->document, first_obj, -1.0);
+                QwPdfObj *next;
+                if (first < 0.0 || i + 1u >= w_array->value.array.count) break;
+                next = qw_pdf_resolve(doc->document,
+                                      w_array->value.array.items[i + 1u]);
+                if (next != NULL && next->kind == QW_PDF_ARRAY) {
+                    if (code >= (uint32_t)first &&
+                        code - (uint32_t)first < next->value.array.count) {
+                        QwPdfObj *width = qw_pdf_resolve(
+                            doc->document,
+                            next->value.array.items[code - (uint32_t)first]);
+                        double w = qw_pdf_obj_number(doc->document, width,
+                                                     default_width);
+                        *out_advance = (uint16_t)w;
+                        qw_pdf_view_scope_free(scope);
+                        return QW_STATUS_OK;
+                    }
+                    i += 2u;
+                } else {
+                    double last = qw_pdf_obj_number(doc->document, next, -1.0);
+                    QwPdfObj *width_obj = i + 2u < w_array->value.array.count
+                                              ? qw_pdf_resolve(
+                                                    doc->document,
+                                                    w_array->value.array
+                                                        .items[i + 2u])
+                                              : NULL;
+                    double width = qw_pdf_obj_number(doc->document, width_obj,
+                                                     default_width);
+                    if (last >= first && code >= (uint32_t)first &&
+                        code <= (uint32_t)last) {
+                        *out_advance = (uint16_t)width;
+                        qw_pdf_view_scope_free(scope);
+                        return QW_STATUS_OK;
+                    }
+                    i += 3u;
+                }
+            }
+        }
+        qw_pdf_view_scope_free(scope);
+        return QW_STATUS_OK;
+    }
+    {
+        QwPdfObj *widths = qw_pdf_resolve(
+            doc->document, qw_pdf_dict_get(doc->document, target, "Widths"));
+        double first_char = qw_pdf_obj_number(
+            doc->document, qw_pdf_dict_get(doc->document, target, "FirstChar"),
+            -1.0);
+        if (widths == NULL || widths->kind != QW_PDF_ARRAY || first_char < 0.0) {
+            qw_pdf_view_scope_free(scope);
+            return QW_STATUS_ERR_UNSUPPORTED;
+        }
+        if (code >= (uint32_t)first_char &&
+            code - (uint32_t)first_char < widths->value.array.count) {
+            QwPdfObj *width = qw_pdf_resolve(
+                doc->document, widths->value.array.items[code -
+                                                         (uint32_t)first_char]);
+            *out_advance = (uint16_t)qw_pdf_obj_number(doc->document, width,
+                                                       0.0);
+            qw_pdf_view_scope_free(scope);
+            return QW_STATUS_OK;
+        }
+    }
+    qw_pdf_view_scope_free(scope);
+    return QW_STATUS_ERR_UNSUPPORTED;
+}
+
 QwStatus qw_pdf_view_extgstate_in_scope(const QwPdfViewDoc *doc,
                                         const QwPdfViewScope *scope,
                                         const char *name,
@@ -4000,6 +4119,63 @@ QwStatus qw_pdf_view_extgstate_in_scope(const QwPdfViewDoc *doc,
     return QW_STATUS_OK;
 }
 
+
+
+static QwStatus qw_pdf_view_font_lookup(const QwPdfViewDoc *doc,
+                                        size_t page_index, const char *name,
+                                        QwPdfViewScope **out_scope,
+                                        QwPdfObj **out_font) {
+    QwPdfViewScope *scope = NULL;
+    QwPdfObj *fonts;
+    QwPdfObj *font = NULL;
+    QwStatus status;
+    size_t i;
+
+    *out_scope = NULL;
+    *out_font = NULL;
+    if (doc == NULL || doc->document == NULL || name == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    status = qw_pdf_view_scope_page(doc, page_index, &scope);
+    if (status != QW_STATUS_OK) {
+        return status;
+    }
+    fonts = qw_pdf_resolve(doc->document,
+                           qw_pdf_dict_get(doc->document, scope->resources,
+                                           "Font"));
+    if (fonts == NULL || fonts->kind != QW_PDF_DICT) {
+        qw_pdf_view_scope_free(scope);
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    for (i = 0u; i < fonts->value.dict.count; ++i) {
+        QwPdfObj *candidate = qw_pdf_resolve(
+            doc->document, fonts->value.dict.entries[i].value);
+        const char *base;
+        if (strcmp(fonts->value.dict.entries[i].key, name) == 0) {
+            font = candidate;
+            break;
+        }
+        base = candidate != NULL && candidate->kind == QW_PDF_DICT
+                   ? qw_pdf_obj_name(
+                         doc->document,
+                         qw_pdf_dict_get(doc->document, candidate, "BaseFont"))
+                   : NULL;
+        if (base != NULL && strcmp(base, name) == 0) {
+            font = candidate;
+            break;
+        }
+    }
+    if (font == NULL || font->kind != QW_PDF_DICT) {
+        qw_pdf_view_scope_free(scope);
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    *out_scope = scope;
+    *out_font = font;
+    return QW_STATUS_OK;
+}
 
 QwStatus qw_pdf_view_font_program(const QwPdfViewDoc *doc, size_t page_index,
                                   const char *font_name,

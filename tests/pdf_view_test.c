@@ -374,6 +374,13 @@ static void test_fonts(void) {
         check(program.size > 0u, "font program has bytes");
         check(program.size > 0u, "font program has bytes");
         check(program.is_cff == 1, "CFF program is flagged");
+        {
+            uint16_t advance = 0u;
+            check(qw_pdf_view_font_advance(doc, 0u, fonts.items[0].name, 'A',
+                                           &advance) == QW_STATUS_OK,
+                  "font advance is available");
+            check(advance > 0u && advance < 2000u, "font advance is sane");
+        }
     }
     qw_pdf_view_page_fonts_free(&fonts);
     check(fonts.items == NULL && fonts.count == 0u, "font free clears");

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.23.0 - 2026-12-10
+
+- Font advances: qw_pdf_view_font_advance() returns the 1000/em width
+  from /Widths (simple fonts) or the Type0 descendant /W and /DW
+  (ABI 20).
+
+
 ## 0.22.0 - 2026-12-09
 
 - Font programs: qw_pdf_view_font_program() returns the decoded
