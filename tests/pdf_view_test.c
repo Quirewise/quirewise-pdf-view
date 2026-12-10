@@ -1144,6 +1144,28 @@ static void test_font_differences(void) {
           "WinAnsi base code resolves");
     check(codepoint == 0x20ACu, "WinAnsi 128 is the euro sign");
     {
+        QwPdfViewScope *scope = NULL;
+        QwPdfViewFontProgram program;
+        QwPdfViewGlyph *glyphs = NULL;
+        size_t glyph_count = 0u;
+        check(qw_pdf_view_scope_page(doc, 0u, &scope) == QW_STATUS_OK,
+              "scope opens for the text run");
+        memset(&program, 0, sizeof(program));
+        check(qw_pdf_view_text_run_in_scope(doc, scope, "F1",
+                                            (const uint8_t *)"AB", 2u,
+                                            &program, &glyphs,
+                                            &glyph_count) == QW_STATUS_OK,
+              "text run resolves");
+        check(glyph_count == 2u, "two glyphs in the run");
+        check(program.size > 0u, "run carries the font program");
+        if (glyph_count == 2u) {
+            check(glyphs[0].gid != 0u, "first glyph has an id");
+            check(glyphs[0].advance > 0u, "first glyph has an advance");
+        }
+        free(glyphs);
+        qw_pdf_view_scope_free(scope);
+    }
+    {
         char name[64];
         memset(name, 0, sizeof(name));
         check(qw_pdf_view_font_glyph_name(doc, 0u, "F1", 65u, name,

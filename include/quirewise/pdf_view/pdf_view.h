@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 26u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 27u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -457,6 +457,24 @@ typedef struct QwPdfViewFontProgram {
     int is_cff;             /* 1 for CFF/OpenType outlines (FontFile3) */
     uint16_t units_per_em;  /* TrueType units per em; 0 for CFF */
 } QwPdfViewFontProgram;
+
+/* One glyph of a text run: glyph id and advance width in 1000/em units. */
+typedef struct QwPdfViewGlyph {
+    uint32_t gid;
+    uint16_t advance;
+} QwPdfViewGlyph;
+
+/* Resolves a shown string in the given scope: the embedded font program plus
+ * one glyph entry per character code (2-byte codes for Type0). The caller owns
+ * `*out_glyphs` (free with free()). */
+QW_API QwStatus qw_pdf_view_text_run_in_scope(
+    const QwPdfViewDoc *doc, const QwPdfViewScope *scope, const char *font_name,
+    const uint8_t *text, size_t length, QwPdfViewFontProgram *out_program,
+    QwPdfViewGlyph **out_glyphs, size_t *out_count);
+
+QW_API QwStatus qw_pdf_view_font_program_in_scope(
+    const QwPdfViewDoc *doc, const QwPdfViewScope *scope, const char *font_name,
+    QwPdfViewFontProgram *out_program);
 
 /* Soft mask (/SMask) of an ExtGState: the mask form content and its matrix.
  * `scope` is an owned scope for the form's resources (free with

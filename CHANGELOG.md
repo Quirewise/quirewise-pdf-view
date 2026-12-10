@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.31.0 - 2026-12-10
+
+- Scope-aware text runs: qw_pdf_view_font_program_in_scope() and
+  qw_pdf_view_text_run_in_scope() resolve the font program, glyph ids and
+  advances against an arbitrary scope, so text inside form XObjects and
+  annotations uses its own resources (ABI 27).
+
+
 ## 0.30.0 - 2026-12-10
 
 - Type3 fonts: qw_pdf_view_font_is_type3() and qw_pdf_view_type3_glyph()
