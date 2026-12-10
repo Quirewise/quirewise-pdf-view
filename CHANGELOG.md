@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.30.0 - 2026-12-10
+
+- Type3 fonts: qw_pdf_view_font_is_type3() and qw_pdf_view_type3_glyph()
+  expose the CharProc content stream and FontMatrix for a character code
+  (ABI 26).
+
+
 ## 0.29.0 - 2026-12-10
 
 - Image colour spaces: /Indexed images (string or stream palettes, 1/2/4/8

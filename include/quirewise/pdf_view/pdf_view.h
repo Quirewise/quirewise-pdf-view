@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 25u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 26u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -428,6 +428,25 @@ QW_API QwStatus qw_pdf_view_scope_pattern(const QwPdfViewDoc *doc,
                                           const QwPdfViewScope *parent,
                                           const char *name,
                                           QwPdfViewScope **out_scope);
+
+/* Type3 glyph: the CharProc content stream plus the font matrix. */
+typedef struct QwPdfViewType3Glyph {
+    size_t struct_size;
+    const uint8_t *content; /* arena owned */
+    size_t size;
+    int has_matrix;
+    double matrix[6];
+} QwPdfViewType3Glyph;
+
+QW_API QwStatus qw_pdf_view_font_is_type3(const QwPdfViewDoc *doc,
+                                          size_t page_index,
+                                          const char *font_name,
+                                          int *out_is_type3);
+
+QW_API QwStatus qw_pdf_view_type3_glyph(const QwPdfViewDoc *doc,
+                                        size_t page_index,
+                                        const char *font_name, uint32_t code,
+                                        QwPdfViewType3Glyph *out_glyph);
 
 /* Embedded font program of a page font resource (FontFile/FontFile2/FontFile3),
  * decoded and owned by the document arena. */

@@ -4109,6 +4109,118 @@ static QwStatus qw_pdf_view_font_lookup(const QwPdfViewDoc *doc,
                                         QwPdfObj **out_font);
 
 
+
+QwStatus qw_pdf_view_font_is_type3(const QwPdfViewDoc *doc, size_t page_index,
+                                   const char *font_name, int *out_is_type3) {
+    QwPdfViewScope *scope = NULL;
+    QwPdfObj *font = NULL;
+    const char *subtype;
+    QwStatus status;
+
+    if (out_is_type3 == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    status = qw_pdf_view_font_lookup(doc, page_index, font_name, &scope, &font);
+    if (status != QW_STATUS_OK) {
+        return status;
+    }
+    subtype = qw_pdf_obj_name(doc->document,
+                              qw_pdf_dict_get(doc->document, font, "Subtype"));
+    *out_is_type3 = subtype != NULL && strcmp(subtype, "Type3") == 0;
+    qw_pdf_view_scope_free(scope);
+    return QW_STATUS_OK;
+}
+
+QwStatus qw_pdf_view_type3_glyph(const QwPdfViewDoc *doc, size_t page_index,
+                                 const char *font_name, uint32_t code,
+                                 QwPdfViewType3Glyph *out_glyph) {
+    QwPdfViewScope *scope = NULL;
+    QwPdfObj *font = NULL;
+    QwPdfObj *char_procs;
+    QwPdfObj *stream = NULL;
+    QwBuffer buffer;
+    QwError error;
+    QwStatus status;
+    char name[64];
+    size_t i;
+    int have_name = 0;
+
+    if (out_glyph == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    status = qw_pdf_view_font_lookup(doc, page_index, font_name, &scope, &font);
+    if (status != QW_STATUS_OK) {
+        return status;
+    }
+    if (qw_pdf_font_code_glyph_name(doc->document, font, code, name,
+                                    sizeof(name)) == QW_STATUS_OK) {
+        have_name = 1;
+    }
+    if (!have_name) {
+        qw_pdf_view_scope_free(scope);
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    char_procs = qw_pdf_resolve(
+        doc->document, qw_pdf_dict_get(doc->document, font, "CharProcs"));
+    if (char_procs == NULL || char_procs->kind != QW_PDF_DICT) {
+        qw_pdf_view_scope_free(scope);
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    for (i = 0u; i < char_procs->value.dict.count; ++i) {
+        if (strcmp(char_procs->value.dict.entries[i].key, name) == 0) {
+            stream = qw_pdf_resolve(doc->document,
+                                    char_procs->value.dict.entries[i].value);
+            break;
+        }
+    }
+    if (stream == NULL || stream->kind != QW_PDF_STREAM) {
+        qw_pdf_view_scope_free(scope);
+        return QW_STATUS_ERR_UNSUPPORTED;
+    }
+    qw_error_clear(&error);
+    qw_buffer_init(&buffer);
+    status = qw_pdf_stream_decode(doc->document, stream, &buffer, &error);
+    if (status != QW_STATUS_OK) {
+        qw_buffer_free(&buffer);
+        qw_pdf_view_scope_free(scope);
+        return status;
+    }
+    {
+        uint8_t *copy = (uint8_t *)qw_arena_alloc(
+            doc->arena, buffer.size == 0u ? 1u : buffer.size, 1);
+        if (copy == NULL) {
+            qw_buffer_free(&buffer);
+            qw_pdf_view_scope_free(scope);
+            return QW_STATUS_ERR_OUT_OF_MEMORY;
+        }
+        if (buffer.size != 0u) {
+            memcpy(copy, buffer.data, buffer.size);
+        }
+        memset(out_glyph, 0, sizeof(*out_glyph));
+        out_glyph->struct_size = sizeof(*out_glyph);
+        out_glyph->content = copy;
+        out_glyph->size = buffer.size;
+    }
+    qw_buffer_free(&buffer);
+    {
+        QwPdfObj *matrix = qw_pdf_resolve(
+            doc->document, qw_pdf_dict_get(doc->document, font, "FontMatrix"));
+        if (matrix != NULL && matrix->kind == QW_PDF_ARRAY &&
+            matrix->value.array.count >= 6u) {
+            size_t m;
+            for (m = 0u; m < 6u; ++m) {
+                out_glyph->matrix[m] = qw_pdf_obj_number(
+                    doc->document,
+                    qw_pdf_array_get(doc->document, matrix, m),
+                    m == 0u || m == 3u ? 0.001 : 0.0);
+            }
+            out_glyph->has_matrix = 1;
+        }
+    }
+    qw_pdf_view_scope_free(scope);
+    return QW_STATUS_OK;
+}
+
 QwStatus qw_pdf_view_font_is_type0(const QwPdfViewDoc *doc, size_t page_index,
                                    const char *font_name, int *out_is_type0) {
     QwPdfViewScope *scope = NULL;
