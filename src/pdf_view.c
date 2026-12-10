@@ -691,18 +691,154 @@ static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
     out->bits_per_component = (int)qw_pdf_obj_int(document, bits_object, 8);
     color_object = qw_pdf_resolve(document, color_object);
     if (color_object != NULL && color_object->kind == QW_PDF_ARRAY) {
-        color_object = qw_pdf_array_get(document, color_object, 0u);
-    }
-    color_name = qw_pdf_obj_name(document, color_object);
-    if (color_name != NULL) {
-        if (strcmp(color_name, "DeviceGray") == 0 ||
-            strcmp(color_name, "CalGray") == 0) {
-            out->color_components = 1;
-        } else if (strcmp(color_name, "DeviceRGB") == 0 ||
-                   strcmp(color_name, "CalRGB") == 0) {
-            out->color_components = 3;
-        } else if (strcmp(color_name, "DeviceCMYK") == 0) {
-            out->color_components = 4;
+        QwPdfObj *space_array = color_object;
+        QwPdfObj *head = qw_pdf_resolve(
+            document, qw_pdf_array_get(document, space_array, 0u));
+        color_name = qw_pdf_obj_name(document, head);
+        if (color_name != NULL && strcmp(color_name, "Indexed") == 0) {
+            QwPdfObj *base = qw_pdf_resolve(
+                document, qw_pdf_array_get(document, space_array, 1u));
+            QwPdfObj *lookup = qw_pdf_resolve(
+                document, qw_pdf_array_get(document, space_array, 3u));
+            const char *base_name = NULL;
+            int base_components = 1;
+            if (base != NULL && base->kind == QW_PDF_ARRAY) {
+                base_name = qw_pdf_obj_name(
+                    document, qw_pdf_array_get(document, base, 0u));
+            } else if (base != NULL) {
+                base_name = qw_pdf_obj_name(document, base);
+            }
+            if (base_name != NULL &&
+                (strcmp(base_name, "DeviceRGB") == 0 ||
+                 strcmp(base_name, "CalRGB") == 0)) {
+                base_components = 3;
+            } else if (base_name != NULL &&
+                       strcmp(base_name, "DeviceCMYK") == 0) {
+                base_components = 4;
+            }
+            {
+                uint8_t *palette = NULL;
+                size_t palette_size = 0u;
+                QwBuffer palette_buffer;
+                int palette_from_stream = 0;
+                qw_buffer_init(&palette_buffer);
+                if (lookup != NULL && lookup->kind == QW_PDF_STRING) {
+                    palette = lookup->value.string.data;
+                    palette_size = lookup->value.string.size;
+                } else if (lookup != NULL && lookup->kind == QW_PDF_STREAM) {
+                    QwError palette_error;
+                    qw_error_clear(&palette_error);
+                    if (qw_pdf_stream_decode(document, lookup,
+                                             &palette_buffer,
+                                             &palette_error) == QW_STATUS_OK) {
+                        palette = palette_buffer.data;
+                        palette_size = palette_buffer.size;
+                        palette_from_stream = 1;
+                    }
+                }
+                if (palette != NULL && out->width > 0u && out->height > 0u) {
+                    size_t count = (size_t)out->width * out->height;
+                    uint8_t *rgb = (uint8_t *)malloc(count * 3u);
+                    int bits = out->bits_per_component;
+                    size_t i;
+                    if (rgb == NULL) {
+                        if (palette_from_stream) qw_buffer_free(
+                            &palette_buffer);
+                        free(copy);
+                        return -1;
+                    }
+                    for (i = 0u; i < count; ++i) {
+                        size_t index = 0u;
+                        if (bits == 8) {
+                            if (i < payload_size) {
+                                index = ((const uint8_t *)copy)[i];
+                            }
+                        } else if (bits == 1 || bits == 2 || bits == 4) {
+                            size_t per_byte = 8u / (size_t)bits;
+                            size_t pos = i / per_byte;
+                            size_t shift = 8u - (size_t)bits *
+                                                    (i % per_byte + 1u);
+                            if (pos < payload_size) {
+                                index = (((const uint8_t *)copy)[pos] >> shift) &
+                                        ((1u << bits) - 1u);
+                            }
+                        }
+                        if ((index + 1u) * (size_t)base_components <=
+                            palette_size) {
+                            const uint8_t *entry =
+                                palette + index * base_components;
+                            if (base_components == 1) {
+                                rgb[i * 3u] = entry[0];
+                                rgb[i * 3u + 1u] = entry[0];
+                                rgb[i * 3u + 2u] = entry[0];
+                            } else if (base_components == 3) {
+                                rgb[i * 3u] = entry[0];
+                                rgb[i * 3u + 1u] = entry[1];
+                                rgb[i * 3u + 2u] = entry[2];
+                            } else {
+                                double k = (double)entry[3] / 255.0;
+                                rgb[i * 3u] = (uint8_t)(
+                                    (1.0 - (double)entry[0] / 255.0) *
+                                    (1.0 - k) * 255.0);
+                                rgb[i * 3u + 1u] = (uint8_t)(
+                                    (1.0 - (double)entry[1] / 255.0) *
+                                    (1.0 - k) * 255.0);
+                                rgb[i * 3u + 2u] = (uint8_t)(
+                                    (1.0 - (double)entry[2] / 255.0) *
+                                    (1.0 - k) * 255.0);
+                            }
+                        }
+                    }
+                    free(copy);
+                    copy = rgb;
+                    payload_size = count * 3u;
+                    out->color_components = 3;
+                    out->bits_per_component = 8;
+                    free((void *)out->media_type);
+                    out->media_type = qw_pdf_view_strdup(
+                        "application/octet-stream");
+                    out->is_encoded = 0;
+                }
+                if (palette_from_stream) {
+                    qw_buffer_free(&palette_buffer);
+                }
+            }
+        } else if (color_name != NULL &&
+                   strcmp(color_name, "ICCBased") == 0) {
+            QwPdfObj *profile = qw_pdf_resolve(
+                document, qw_pdf_array_get(document, space_array, 1u));
+            int components = (int)qw_pdf_obj_int(
+                document, qw_pdf_stream_dict_get(document, profile, "N"), 0);
+            if (components == 1 || components == 3 || components == 4) {
+                out->color_components = components;
+            }
+        } else {
+            color_object = head;
+            color_name = qw_pdf_obj_name(document, color_object);
+            if (color_name != NULL) {
+                if (strcmp(color_name, "DeviceGray") == 0 ||
+                    strcmp(color_name, "CalGray") == 0) {
+                    out->color_components = 1;
+                } else if (strcmp(color_name, "DeviceRGB") == 0 ||
+                           strcmp(color_name, "CalRGB") == 0) {
+                    out->color_components = 3;
+                } else if (strcmp(color_name, "DeviceCMYK") == 0) {
+                    out->color_components = 4;
+                }
+            }
+        }
+    } else {
+        color_name = qw_pdf_obj_name(document, color_object);
+        if (color_name != NULL) {
+            if (strcmp(color_name, "DeviceGray") == 0 ||
+                strcmp(color_name, "CalGray") == 0) {
+                out->color_components = 1;
+            } else if (strcmp(color_name, "DeviceRGB") == 0 ||
+                       strcmp(color_name, "CalRGB") == 0) {
+                out->color_components = 3;
+            } else if (strcmp(color_name, "DeviceCMYK") == 0) {
+                out->color_components = 4;
+            }
         }
     }
     out->data = copy;

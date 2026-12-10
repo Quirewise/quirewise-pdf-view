@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.29.0 - 2026-12-10
+
+- Image colour spaces: /Indexed images (string or stream palettes, 1/2/4/8
+  bit indices, DeviceGray/RGB/CMYK base) are expanded to RGB samples, and
+  /ICCBased images take their component count from the profile /N. Public
+  structs are unchanged (no ABI bump).
+
+
 ## 0.28.0 - 2026-12-10
 
 - Image /SMask: QwPdfViewImage carries the decoded 8-bit mask
