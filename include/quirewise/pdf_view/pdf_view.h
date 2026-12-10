@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 27u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 28u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -488,6 +488,10 @@ typedef struct QwPdfViewSoftMask {
     int luminosity;
     QwPdfViewScope *scope;
 } QwPdfViewSoftMask;
+
+QW_API QwStatus qw_pdf_view_soft_mask_in_scope(
+    const QwPdfViewDoc *doc, const QwPdfViewScope *scope,
+    const char *extgstate_name, QwPdfViewSoftMask *out_mask);
 
 QW_API QwStatus qw_pdf_view_soft_mask(const QwPdfViewDoc *doc,
                                       size_t page_index,

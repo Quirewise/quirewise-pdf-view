@@ -4502,10 +4502,10 @@ QwStatus qw_pdf_view_font_cid_gid(const QwPdfViewDoc *doc, size_t page_index,
 }
 
 
-QwStatus qw_pdf_view_soft_mask(const QwPdfViewDoc *doc, size_t page_index,
-                               const char *extgstate_name,
-                               QwPdfViewSoftMask *out_mask) {
-    QwPdfViewScope *scope = NULL;
+QwStatus qw_pdf_view_soft_mask_in_scope(const QwPdfViewDoc *doc,
+                                         const QwPdfViewScope *scope,
+                                         const char *extgstate_name,
+                                         QwPdfViewSoftMask *out_mask) {
     QwPdfObj *states;
     QwPdfObj *state = NULL;
     QwPdfObj *mask;
@@ -4516,23 +4516,10 @@ QwStatus qw_pdf_view_soft_mask(const QwPdfViewDoc *doc, size_t page_index,
     QwStatus status;
     size_t i;
     const char *subtype;
-
-    if (doc == NULL || doc->document == NULL || extgstate_name == NULL ||
-        out_mask == NULL) {
-        return QW_STATUS_ERR_INVALID_ARGUMENT;
-    }
-    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
-        return QW_STATUS_ERR_SECURITY;
-    }
-    status = qw_pdf_view_scope_page(doc, page_index, &scope);
-    if (status != QW_STATUS_OK) {
-        return status;
-    }
     states = qw_pdf_resolve(doc->document,
                             qw_pdf_dict_get(doc->document, scope->resources,
                                             "ExtGState"));
     if (states == NULL || states->kind != QW_PDF_DICT) {
-        qw_pdf_view_scope_free(scope);
         return QW_STATUS_ERR_UNSUPPORTED;
     }
     for (i = 0u; i < states->value.dict.count; ++i) {
@@ -4543,19 +4530,16 @@ QwStatus qw_pdf_view_soft_mask(const QwPdfViewDoc *doc, size_t page_index,
         }
     }
     if (state == NULL || state->kind != QW_PDF_DICT) {
-        qw_pdf_view_scope_free(scope);
         return QW_STATUS_ERR_UNSUPPORTED;
     }
     mask = qw_pdf_resolve(doc->document,
                           qw_pdf_dict_get(doc->document, state, "SMask"));
     if (mask == NULL || mask->kind != QW_PDF_DICT) {
-        qw_pdf_view_scope_free(scope);
         return QW_STATUS_ERR_UNSUPPORTED;
     }
     stream = qw_pdf_resolve(doc->document,
                             qw_pdf_dict_get(doc->document, mask, "G"));
     if (stream == NULL || stream->kind != QW_PDF_STREAM) {
-        qw_pdf_view_scope_free(scope);
         return QW_STATUS_ERR_UNSUPPORTED;
     }
     qw_error_clear(&error);
@@ -4563,7 +4547,6 @@ QwStatus qw_pdf_view_soft_mask(const QwPdfViewDoc *doc, size_t page_index,
     status = qw_pdf_stream_decode(doc->document, stream, &buffer, &error);
     if (status != QW_STATUS_OK) {
         qw_buffer_free(&buffer);
-        qw_pdf_view_scope_free(scope);
         return status;
     }
     form_resources = qw_pdf_resolve(
@@ -4577,10 +4560,8 @@ QwStatus qw_pdf_view_soft_mask(const QwPdfViewDoc *doc, size_t page_index,
                                                            : scope->resources,
                                     &child) != QW_STATUS_OK) {
             qw_buffer_free(&buffer);
-            qw_pdf_view_scope_free(scope);
-            return QW_STATUS_ERR_OUT_OF_MEMORY;
+                return QW_STATUS_ERR_OUT_OF_MEMORY;
         }
-        qw_pdf_view_scope_free(scope);
         scope = child;
     }
     {
@@ -4588,8 +4569,7 @@ QwStatus qw_pdf_view_soft_mask(const QwPdfViewDoc *doc, size_t page_index,
             doc->arena, buffer.size == 0u ? 1u : buffer.size, 1);
         if (copy == NULL) {
             qw_buffer_free(&buffer);
-            qw_pdf_view_scope_free(scope);
-            return QW_STATUS_ERR_OUT_OF_MEMORY;
+                return QW_STATUS_ERR_OUT_OF_MEMORY;
         }
         if (buffer.size != 0u) {
             memcpy(copy, buffer.data, buffer.size);
@@ -4619,14 +4599,33 @@ QwStatus qw_pdf_view_soft_mask(const QwPdfViewDoc *doc, size_t page_index,
                 out_mask->has_matrix = 1;
             }
         }
-        out_mask->scope = scope;
+        out_mask->scope = (QwPdfViewScope *)scope;
     }
     qw_buffer_free(&buffer);
     return QW_STATUS_OK;
 }
 
-
-
+QwStatus qw_pdf_view_soft_mask(const QwPdfViewDoc *doc, size_t page_index,
+                               const char *extgstate_name,
+                               QwPdfViewSoftMask *out_mask) {
+    QwPdfViewScope *scope = NULL;
+    QwStatus status;
+    if (doc == NULL || doc->document == NULL || extgstate_name == NULL ||
+        out_mask == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    if (doc->lock != QW_PDF_VIEW_UNLOCKED) {
+        return QW_STATUS_ERR_SECURITY;
+    }
+    status = qw_pdf_view_scope_page(doc, page_index, &scope);
+    if (status != QW_STATUS_OK) {
+        return status;
+    }
+    status = qw_pdf_view_soft_mask_in_scope(doc, scope, extgstate_name,
+                                            out_mask);
+    qw_pdf_view_scope_free(scope);
+    return status;
+}
 QwStatus qw_pdf_view_font_glyph_name(const QwPdfViewDoc *doc,
                                      size_t page_index, const char *font_name,
                                      uint32_t code, char *out,

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.32.0 - 2026-12-10
+
+- Soft masks resolve in any scope:
+  qw_pdf_view_soft_mask_in_scope() looks the ExtGState up in the given
+  scope's resources, so /SMask inside form XObjects and annotation
+  appearances works (ABI 28).
+
+
 ## 0.31.1 - 2026-12-10
 
 - Fix: Type0 CFF text runs resolve CIDs through the CFF charset
