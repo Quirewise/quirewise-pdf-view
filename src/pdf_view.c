@@ -599,6 +599,144 @@ static void qw_pdf_view_images_free_items(QwPdfViewImage *items,
 
 /* Extracts one Image XObject into a malloc-owned entry.
  * Returns 1 on success, 0 when the stream is not an image, -1 on failure. */
+
+/* ---- Minimal ICC matrix/TRC support (RGB input -> sRGB output) ---- */
+
+static uint32_t qw_pdf_icc_u32(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+static double qw_pdf_icc_s15(const uint8_t *p) {
+    int32_t value = (int32_t)qw_pdf_icc_u32(p);
+    return (double)value / 65536.0;
+}
+
+static double qw_pdf_icc_clamp(double v) {
+    if (v < 0.0) return 0.0;
+    if (v > 1.0) return 1.0;
+    return v;
+}
+
+static int qw_pdf_icc_find_tag(const uint8_t *data, size_t size,
+                               const char *signature, const uint8_t **out,
+                               size_t *out_size) {
+    uint32_t count;
+    uint32_t i;
+    if (size < 132u) return 0;
+    count = qw_pdf_icc_u32(data + 128);
+    if (count > 1024u) return 0;
+    for (i = 0u; i < count; ++i) {
+        size_t at = 132u + (size_t)i * 12u;
+        uint32_t offset;
+        uint32_t length;
+        if (at + 12u > size) return 0;
+        if (memcmp(data + at, signature, 4u) != 0) continue;
+        offset = qw_pdf_icc_u32(data + at + 4u);
+        length = qw_pdf_icc_u32(data + at + 8u);
+        if ((size_t)offset + (size_t)length > size) return 0;
+        *out = data + offset;
+        *out_size = length;
+        return 1;
+    }
+    return 0;
+}
+
+static double qw_pdf_icc_curve(const uint8_t *tag, size_t size, double input) {
+    uint32_t count;
+    if (tag == NULL || size < 12u) return qw_pdf_icc_clamp(input);
+    if (memcmp(tag, "curv", 4u) != 0) return qw_pdf_icc_clamp(input);
+    count = qw_pdf_icc_u32(tag + 8u);
+    if (count == 0u) {
+        return qw_pdf_icc_clamp(input);
+    }
+    if (count == 1u) {
+        double gamma;
+        if (size < 14u) return qw_pdf_icc_clamp(input);
+        gamma = (double)((tag[12] << 8) | tag[13]) / 256.0;
+        if (gamma <= 0.0) return qw_pdf_icc_clamp(input);
+        return qw_pdf_icc_clamp(pow(qw_pdf_icc_clamp(input), gamma));
+    }
+    if (size >= 12u + (size_t)count * 2u) {
+        double scaled = qw_pdf_icc_clamp(input) * (double)(count - 1u);
+        size_t index = (size_t)scaled;
+        double frac = scaled - (double)index;
+        double a = (double)((tag[12u + index * 2u] << 8) |
+                            tag[12u + index * 2u + 1u]) / 65535.0;
+        if (index + 1u >= count) return qw_pdf_icc_clamp(a);
+        {
+            double b = (double)((tag[12u + (index + 1u) * 2u] << 8) |
+                                tag[12u + (index + 1u) * 2u + 1u]) / 65535.0;
+            return qw_pdf_icc_clamp(a + (b - a) * frac);
+        }
+    }
+    return qw_pdf_icc_clamp(input);
+}
+
+static double qw_pdf_icc_srgb_encode(double value) {
+    value = qw_pdf_icc_clamp(value);
+    if (value <= 0.0031308) return 12.92 * value;
+    return 1.055 * pow(value, 1.0 / 2.4) - 0.055;
+}
+
+static void qw_pdf_icc_convert_rgb(uint8_t *samples, size_t count,
+                                   const uint8_t *profile, size_t size) {
+    const uint8_t *rx;
+    const uint8_t *gx;
+    const uint8_t *bx;
+    const uint8_t *rt;
+    const uint8_t *gt;
+    const uint8_t *bt;
+    size_t rs;
+    size_t gs;
+    size_t bs;
+    size_t rts;
+    size_t gts;
+    size_t bts;
+    double m[9];
+    size_t i;
+    /* D50-adapted sRGB destination matrix. */
+    static const double to_srgb[9] = {
+        3.1338561, -1.6168667, -0.4906146,
+        -0.9787684, 1.9161415, 0.0334540,
+        0.0719453, -0.2289914, 1.4052427
+    };
+    if (count == 0u || profile == NULL) return;
+    if (!qw_pdf_icc_find_tag(profile, size, "rXYZ", &rx, &rs) ||
+        !qw_pdf_icc_find_tag(profile, size, "gXYZ", &gx, &gs) ||
+        !qw_pdf_icc_find_tag(profile, size, "bXYZ", &bx, &bs) ||
+        !qw_pdf_icc_find_tag(profile, size, "rTRC", &rt, &rts) ||
+        !qw_pdf_icc_find_tag(profile, size, "gTRC", &gt, &gts) ||
+        !qw_pdf_icc_find_tag(profile, size, "bTRC", &bt, &bts)) {
+        return;
+    }
+    if (rs < 20u || gs < 20u || bs < 20u) return;
+    m[0] = qw_pdf_icc_s15(rx + 8u);
+    m[1] = qw_pdf_icc_s15(gx + 8u);
+    m[2] = qw_pdf_icc_s15(bx + 8u);
+    m[3] = qw_pdf_icc_s15(rx + 12u);
+    m[4] = qw_pdf_icc_s15(gx + 12u);
+    m[5] = qw_pdf_icc_s15(bx + 12u);
+    m[6] = qw_pdf_icc_s15(rx + 16u);
+    m[7] = qw_pdf_icc_s15(gx + 16u);
+    m[8] = qw_pdf_icc_s15(bx + 16u);
+    for (i = 0u; i < count; ++i) {
+        uint8_t *pixel = samples + i * 3u;
+        double r = qw_pdf_icc_curve(rt, rts, (double)pixel[0] / 255.0);
+        double g = qw_pdf_icc_curve(gt, gts, (double)pixel[1] / 255.0);
+        double b = qw_pdf_icc_curve(bt, bts, (double)pixel[2] / 255.0);
+        double x = m[0] * r + m[1] * g + m[2] * b;
+        double y = m[3] * r + m[4] * g + m[5] * b;
+        double z = m[6] * r + m[7] * g + m[8] * b;
+        double sr = to_srgb[0] * x + to_srgb[1] * y + to_srgb[2] * z;
+        double sg = to_srgb[3] * x + to_srgb[4] * y + to_srgb[5] * z;
+        double sb = to_srgb[6] * x + to_srgb[7] * y + to_srgb[8] * z;
+        pixel[0] = (uint8_t)(qw_pdf_icc_srgb_encode(sr) * 255.0 + 0.5);
+        pixel[1] = (uint8_t)(qw_pdf_icc_srgb_encode(sg) * 255.0 + 0.5);
+        pixel[2] = (uint8_t)(qw_pdf_icc_srgb_encode(sb) * 255.0 + 0.5);
+    }
+}
+
 static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
                                          const char *name, QwPdfObj *stream,
                                          QwPdfViewImage *out) {
@@ -811,6 +949,21 @@ static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
                 document, qw_pdf_stream_dict_get(document, profile, "N"), 0);
             if (components == 1 || components == 3 || components == 4) {
                 out->color_components = components;
+            }
+            if (components == 3 && out->bits_per_component == 8 &&
+                !out->is_encoded && profile != NULL &&
+                profile->kind == QW_PDF_STREAM && copy != NULL) {
+                QwBuffer icc_buffer;
+                QwError icc_error;
+                qw_error_clear(&icc_error);
+                qw_buffer_init(&icc_buffer);
+                if (qw_pdf_stream_decode(document, profile, &icc_buffer,
+                                         &icc_error) == QW_STATUS_OK) {
+                    qw_pdf_icc_convert_rgb(copy, (size_t)out->width *
+                                                     out->height,
+                                           icc_buffer.data, icc_buffer.size);
+                }
+                qw_buffer_free(&icc_buffer);
             }
         } else {
             color_object = head;

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.33.0 - 2026-12-10
+
+- ICC colour conversion for /ICCBased RGB images: parses matrix/TRC
+  profiles (rXYZ/gXYZ/bXYZ + rTRC/gTRC/bTRC curv tags), applies the TRCs,
+  the profile matrix and the D50-adapted sRGB matrix, then sRGB-encodes
+  the samples. Profiles that do not parse fall back to raw samples.
+
+
 ## 0.32.0 - 2026-12-10
 
 - Soft masks resolve in any scope:
