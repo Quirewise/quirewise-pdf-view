@@ -2201,10 +2201,16 @@ static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
                 document, qw_pdf_array_get(document, space_array, 1u));
             int components = (int)qw_pdf_obj_int(
                 document, qw_pdf_stream_dict_get(document, profile, "N"), 0);
+            size_t pixels = (size_t)out->width * out->height;
+            int samples_fit =
+                components > 0 && pixels > 0u &&
+                (size_t)components <= SIZE_MAX / pixels &&
+                pixels * (size_t)components <= payload_size;
             if (components == 1 || components == 3 || components == 4) {
                 out->color_components = components;
             }
-            if (components == 1 && out->bits_per_component == 8 &&
+            if (samples_fit && components == 1 &&
+                out->bits_per_component == 8 &&
                 !out->is_encoded && profile != NULL &&
                 profile->kind == QW_PDF_STREAM && copy != NULL) {
                 QwBuffer gray_buffer;
@@ -2240,7 +2246,8 @@ static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
                 }
                 qw_buffer_free(&gray_buffer);
             }
-            if (components == 4 && out->bits_per_component == 8 &&
+            if (samples_fit && components == 4 &&
+                out->bits_per_component == 8 &&
                 !out->is_encoded && profile != NULL &&
                 profile->kind == QW_PDF_STREAM && copy != NULL) {
                 QwBuffer cmyk_buffer;
@@ -2261,7 +2268,8 @@ static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
                 }
                 qw_buffer_free(&cmyk_buffer);
             }
-            if (components == 3 && out->bits_per_component == 8 &&
+            if (samples_fit && components == 3 &&
+                out->bits_per_component == 8 &&
                 !out->is_encoded && profile != NULL &&
                 profile->kind == QW_PDF_STREAM && copy != NULL) {
                 QwBuffer icc_buffer;
@@ -2343,6 +2351,19 @@ static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
                 }
             }
             qw_buffer_free(&mask_buffer);
+        }
+    }
+    if (!out->is_encoded && out->width > 0u && out->height > 0u &&
+        out->color_components > 0) {
+        size_t pixels = (size_t)out->width * out->height;
+        if (pixels == 0u ||
+            (size_t)out->color_components > SIZE_MAX / pixels ||
+            pixels * (size_t)out->color_components > payload_size) {
+            free((void *)out->name);
+            free((void *)out->media_type);
+            free(copy);
+            memset(out, 0, sizeof(*out));
+            return 0;
         }
     }
     out->size = payload_size;

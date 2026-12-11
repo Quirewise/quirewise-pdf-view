@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.58.0 - 2026-12-11
+
+- Fix heap corruption found by mutation fuzzing: a malformed image dict
+  could inflate /Height so width*height*components exceeded the decoded
+  payload, and the in-place ICC conversion then wrote past the buffer.
+  ICC conversions now require the samples to fit the payload, and raw
+  images with a size mismatch are skipped instead of exposed.
+
+
 ## 0.57.0 - 2026-12-11
 
 - Deterministic mutation fuzz smoke test (pdf_view_fuzz_smoke): 80 runs

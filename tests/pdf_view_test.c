@@ -1415,6 +1415,28 @@ static void test_char_quads_after_text(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_image_size_mismatch(void) {
+    char path[1024];
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewPageImages images;
+
+    snprintf(path, sizeof(path), "%s/image-icc-size-mismatch.pdf", data_dir());
+    check(qw_pdf_view_open_file(path, NULL, &doc, NULL) == QW_STATUS_OK,
+          "size-mismatch fixture opens");
+    if (doc == NULL) return;
+    memset(&images, 0, sizeof(images));
+    images.struct_size = sizeof(images);
+    check(qw_pdf_view_page_images(doc, 0u, &images) == QW_STATUS_OK,
+          "size-mismatch page images returns");
+    check(images.count == 0u,
+          "image whose samples overflow the payload is skipped");
+    if (images.count > 0u) {
+        qw_pdf_view_page_images_free(&images);
+    }
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
@@ -1425,6 +1447,7 @@ int main(void) {
     test_text_line_ids();
     test_char_quads();
     test_char_quads_after_text();
+    test_image_size_mismatch();
     test_reference_count();
     test_rotated_char_quads();
     test_rotated_line_ids();
