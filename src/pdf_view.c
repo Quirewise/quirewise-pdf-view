@@ -26,6 +26,7 @@ struct QwPdfViewDoc {
     QwError error;
     QwLimits limits;
     int repair_level;
+    int refcount;
     size_t allocated; /* bytes outstanding in caller-owned snapshots */
 };
 
@@ -51,6 +52,24 @@ static QwStatus qw_pdf_view_parse(QwPdfViewDoc *doc, const char *password) {
     }
     doc->lock = QW_PDF_VIEW_UNLOCKED;
     return QW_STATUS_OK;
+}
+
+static void qw_pdf_view_destroy(QwPdfViewDoc *doc);
+
+QwPdfViewDoc *qw_pdf_view_retain(QwPdfViewDoc *doc) {
+    if (doc != NULL) {
+        ++doc->refcount;
+    }
+    return doc;
+}
+
+void qw_pdf_view_release(QwPdfViewDoc *doc) {
+    if (doc == NULL) {
+        return;
+    }
+    if (--doc->refcount <= 0) {
+        qw_pdf_view_destroy(doc);
+    }
 }
 
 static void qw_pdf_view_destroy(QwPdfViewDoc *doc) {
@@ -110,6 +129,7 @@ static QwStatus qw_pdf_view_open_owned(uint8_t *bytes, size_t size,
         return QW_STATUS_ERR_OUT_OF_MEMORY;
     }
     qw_error_clear(&doc->error);
+    doc->refcount = 1;
     qw_limits_init(&doc->limits);
     if (options != NULL) {
         doc->limits = options->limits;
@@ -200,7 +220,7 @@ QwStatus qw_pdf_view_open_file(const char *utf8_path,
 }
 
 void qw_pdf_view_close(QwPdfViewDoc *doc) {
-    qw_pdf_view_destroy(doc);
+    qw_pdf_view_release(doc);
 }
 
 const QwError *qw_pdf_view_last_error(const QwPdfViewDoc *doc) {

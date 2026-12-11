@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.49.0 - 2026-12-11
+
+- Reference counted handles: qw_pdf_view_retain / qw_pdf_view_release,
+  with qw_pdf_view_close as release. A retained handle stays usable after
+  one release; the document is destroyed at the last reference.
+
+
 ## 0.48.0 - 2026-12-11
 
 - ICC A2B0 mBA (lut8Type) for CMYK: optional 256-entry B tables plus an

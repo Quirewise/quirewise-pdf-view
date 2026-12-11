@@ -1360,6 +1360,30 @@ static void test_rotated_run_order(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_reference_count(void) {
+    char path[1024];
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewDoc *kept;
+    QwPdfViewPageInfo info;
+    snprintf(path, sizeof(path), "%s/cropbox.pdf", data_dir());
+    check(qw_pdf_view_open_file(path, NULL, &doc, NULL) == QW_STATUS_OK,
+          "refcount fixture opens");
+    if (doc == NULL) return;
+    kept = qw_pdf_view_retain(doc);
+    check(kept == doc, "retain returns the same handle");
+    qw_pdf_view_release(doc);
+    check(qw_pdf_view_page_count(kept) == 1u,
+          "retained handle stays usable after one release");
+    memset(&info, 0, sizeof(info));
+    check(qw_pdf_view_page_info(kept, 0u, &info) == QW_STATUS_OK,
+          "retained handle serves page info");
+    kept = qw_pdf_view_retain(kept);
+    qw_pdf_view_release(kept);
+    qw_pdf_view_release(kept);
+    qw_pdf_view_release(NULL);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -1367,6 +1391,7 @@ int main(void) {
     test_text_layer();
     test_text_line_ids();
     test_char_quads();
+    test_reference_count();
     test_rotated_char_quads();
     test_rotated_line_ids();
     test_rotated_run_order();

@@ -631,6 +631,17 @@ QW_API QwStatus qw_pdf_view_open_file(const char *utf8_path,
                                       const QwPdfViewOptions *options,
                                       QwPdfViewDoc **out_doc, QwError *error);
 
+/*
+ * Reference counting. A document starts with one reference; qw_pdf_view_retain
+ * returns the same pointer and qw_pdf_view_release drops one reference. The
+ * handle is destroyed when the last reference is released. qw_pdf_view_close
+ * is equivalent to qw_pdf_view_release. Release from one thread only (the
+ * counter is not atomic); once retained, read-only page queries stay valid.
+ * NULL is accepted by both calls.
+ */
+QW_API QwPdfViewDoc *qw_pdf_view_retain(QwPdfViewDoc *doc);
+QW_API void qw_pdf_view_release(QwPdfViewDoc *doc);
+
 /* Releases the handle. NULL is accepted. */
 QW_API void qw_pdf_view_close(QwPdfViewDoc *doc);
 
