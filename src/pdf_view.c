@@ -1407,6 +1407,8 @@ static int qw_pdf_icc_convert_cmyk_mab(uint8_t *cmyk, size_t count,
     size_t b_available[3] = {0u, 0u, 0u};
     const uint8_t *a_curve[4] = {NULL, NULL, NULL, NULL};
     size_t a_available[4] = {0u, 0u, 0u, 0u};
+    const uint8_t *m_curve[3] = {NULL, NULL, NULL};
+    size_t m_available[3] = {0u, 0u, 0u};
 
     if (!qw_pdf_icc_tag(profile, size, "A2B0", &offset, &length)) {
         return 0;
@@ -1423,8 +1425,26 @@ static int qw_pdf_icc_convert_cmyk_mab(uint8_t *cmyk, size_t count,
     clut_offset = qw_pdf_icc_cmyk_u32(lut + 24u);
     a_offset = qw_pdf_icc_cmyk_u32(lut + 28u);
     if (in_channels != 4u || out_channels != 3u || clut_offset == 0u ||
-        matrix_offset != 0u || m_offset != 0u) {
+        matrix_offset != 0u) {
         return 0;
+    }
+    if (m_offset != 0u) {
+        size_t c;
+        if ((size_t)m_offset + out_channels * 4u > length) {
+            return 0;
+        }
+        for (c = 0u; c < out_channels; ++c) {
+            uint32_t curve_offset =
+                qw_pdf_icc_cmyk_u32(lut + m_offset + c * 4u);
+            if (curve_offset == 0u) {
+                continue;
+            }
+            if ((size_t)curve_offset + 12u > length) {
+                return 0;
+            }
+            m_curve[c] = lut + curve_offset;
+            m_available[c] = length - curve_offset;
+        }
     }
     if (a_offset != 0u) {
         size_t c;
@@ -1516,6 +1536,10 @@ static int qw_pdf_icc_convert_cmyk_mab(uint8_t *cmyk, size_t count,
             }
         }
         for (oc = 0u; oc < 3u; ++oc) {
+            if (m_curve[oc] != NULL) {
+                pcs[oc] = qw_pdf_icc_curve16(m_curve[oc], m_available[oc],
+                                             pcs[oc]);
+            }
             pcs[oc] = qw_pdf_icc_curve16(b_curve[oc], b_available[oc], pcs[oc]);
             if (pcs[oc] < 0.0) pcs[oc] = 0.0;
             if (pcs[oc] > 1.0) pcs[oc] = 1.0;
@@ -1549,6 +1573,7 @@ static int qw_pdf_icc_convert_cmyk_mba(uint8_t *cmyk, size_t count,
     uint32_t clut_offset;
     uint32_t a_offset;
     const uint8_t *b_table[3] = {NULL, NULL, NULL};
+    const uint8_t *m_table[3] = {NULL, NULL, NULL};
     const uint8_t *clut;
     uint8_t grid[4];
     const uint8_t *values;
@@ -1570,8 +1595,25 @@ static int qw_pdf_icc_convert_cmyk_mba(uint8_t *cmyk, size_t count,
     clut_offset = qw_pdf_icc_cmyk_u32(lut + 24u);
     a_offset = qw_pdf_icc_cmyk_u32(lut + 28u);
     if (in_channels != 4u || out_channels != 3u || clut_offset == 0u ||
-        matrix_offset != 0u || m_offset != 0u || a_offset != 0u) {
+        matrix_offset != 0u || a_offset != 0u) {
         return 0;
+    }
+    if (m_offset != 0u) {
+        size_t c;
+        if ((size_t)m_offset + out_channels * 4u > length) {
+            return 0;
+        }
+        for (c = 0u; c < out_channels; ++c) {
+            uint32_t table_offset =
+                qw_pdf_icc_cmyk_u32(lut + m_offset + c * 4u);
+            if (table_offset == 0u) {
+                continue;
+            }
+            if ((size_t)table_offset + 256u > length) {
+                return 0;
+            }
+            m_table[c] = lut + table_offset;
+        }
     }
     if ((size_t)clut_offset + 17u > length) {
         return 0;
@@ -1644,6 +1686,11 @@ static int qw_pdf_icc_convert_cmyk_mba(uint8_t *cmyk, size_t count,
             }
         }
         for (oc = 0u; oc < 3u; ++oc) {
+            if (m_table[oc] != NULL) {
+                size_t index = (size_t)(pcs[oc] * 255.0);
+                if (index > 255u) index = 255u;
+                pcs[oc] = (double)m_table[oc][index] / 255.0;
+            }
             if (b_table[oc] != NULL) {
                 size_t index = (size_t)(pcs[oc] * 255.0);
                 if (index > 255u) index = 255u;
