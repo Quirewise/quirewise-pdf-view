@@ -898,6 +898,9 @@ static int qw_pdf_icc_convert_cmyk_mft1(uint8_t *cmyk, size_t count,
                                         const uint8_t *profile,
                                         size_t size);
 
+static int qw_pdf_icc_convert_cmyk_mab(uint8_t *cmyk, size_t count,
+                                       const uint8_t *profile,
+                                       size_t size);
 static int qw_pdf_icc_convert_cmyk(uint8_t *cmyk, size_t count,
                                    const uint8_t *profile, size_t size) {
     size_t offset = 0u;
@@ -914,6 +917,9 @@ static int qw_pdf_icc_convert_cmyk(uint8_t *cmyk, size_t count,
     size_t clut_values;
     size_t pixel;
 
+    if (qw_pdf_icc_convert_cmyk_mab(cmyk, count, profile, size)) {
+        return 1;
+    }
     if (qw_pdf_icc_convert_cmyk_mft1(cmyk, count, profile, size)) {
         return 1;
     }
@@ -1248,6 +1254,165 @@ static int qw_pdf_icc_convert_cmyk_mft1(uint8_t *cmyk, size_t count,
                               cmyk + pixel * 3u);
         } else {
             qw_pdf_icc_xyz_to_rgb(xyz[0], xyz[1], xyz[2],
+                                  cmyk + pixel * 3u);
+        }
+    }
+    return 1;
+}
+
+
+static double qw_pdf_icc_curve16(const uint8_t *curve, size_t available,
+                               double value) {
+    uint32_t entries;
+    if (curve == NULL || available < 12u) {
+        return value;
+    }
+    if (memcmp(curve, "curv", 4) != 0) {
+        return value;
+    }
+    entries = qw_pdf_icc_cmyk_u32(curve + 8u);
+    if (entries == 0u) {
+        return value;
+    }
+    if (entries == 1u && available >= 14u) {
+        double gamma = (double)(((uint32_t)curve[12] << 8) | curve[13]) / 256.0;
+        return gamma > 0.0 ? pow(value, gamma) : value;
+    }
+    if ((size_t)entries * 2u + 12u > available) {
+        return value;
+    }
+    {
+        double position = value * (double)(entries - 1u);
+        size_t base = (size_t)position;
+        double fraction;
+        double low;
+        double high;
+        if (base >= entries - 1u) base = entries - 2u;
+        fraction = position - (double)base;
+        low = (double)(((uint32_t)curve[12u + base * 2u] << 8) |
+                       curve[12u + base * 2u + 1u]) /
+              65535.0;
+        high = (double)(((uint32_t)curve[12u + (base + 1u) * 2u] << 8) |
+                        curve[12u + (base + 1u) * 2u + 1u]) /
+               65535.0;
+        return low + (high - low) * fraction;
+    }
+}
+
+/* CMYK -> PCS through an A2B0 mAB (lut16Type) tag. Only the B curves plus the
+ * CLUT are honoured; profiles that need A/M curves or a matrix are left to the
+ * fallback path. */
+static int qw_pdf_icc_convert_cmyk_mab(uint8_t *cmyk, size_t count,
+                                       const uint8_t *profile, size_t size) {
+    size_t offset = 0u;
+    size_t length = 0u;
+    const uint8_t *lut;
+    size_t in_channels;
+    size_t out_channels;
+    uint32_t b_offset;
+    uint32_t matrix_offset;
+    uint32_t m_offset;
+    uint32_t clut_offset;
+    uint32_t a_offset;
+    const uint8_t *clut;
+    uint8_t grid[4];
+    uint8_t precision;
+    const uint8_t *values;
+    size_t clut_values;
+    size_t pixel;
+    const uint8_t *b_curve[3] = {NULL, NULL, NULL};
+    size_t b_available[3] = {0u, 0u, 0u};
+
+    if (!qw_pdf_icc_tag(profile, size, "A2B0", &offset, &length)) {
+        return 0;
+    }
+    lut = profile + offset;
+    if (length < 32u || memcmp(lut, "mAB ", 4) != 0) {
+        return 0;
+    }
+    in_channels = lut[8];
+    out_channels = lut[9];
+    b_offset = qw_pdf_icc_cmyk_u32(lut + 12u);
+    matrix_offset = qw_pdf_icc_cmyk_u32(lut + 16u);
+    m_offset = qw_pdf_icc_cmyk_u32(lut + 20u);
+    clut_offset = qw_pdf_icc_cmyk_u32(lut + 24u);
+    a_offset = qw_pdf_icc_cmyk_u32(lut + 28u);
+    if (in_channels != 4u || out_channels != 3u || clut_offset == 0u ||
+        matrix_offset != 0u || m_offset != 0u || a_offset != 0u) {
+        return 0;
+    }
+    if ((size_t)b_offset + 12u * out_channels > length ||
+        (size_t)clut_offset + 17u > length) {
+        return 0;
+    }
+    for (size_t c = 0u; c < out_channels; ++c) {
+        uint32_t curve_offset = qw_pdf_icc_cmyk_u32(lut + b_offset + c * 4u);
+        if (curve_offset == 0u || (size_t)curve_offset + 12u > length) {
+            return 0;
+        }
+        b_curve[c] = lut + curve_offset;
+        b_available[c] = length - curve_offset;
+    }
+    clut = lut + clut_offset;
+    memcpy(grid, clut, 4u);
+    if (grid[0] < 2u || grid[1] < 2u || grid[2] < 2u || grid[3] < 2u) {
+        return 0;
+    }
+    precision = clut[16];
+    if (precision != 2u) {
+        return 0;
+    }
+    values = clut + 17u;
+    clut_values = (size_t)grid[0] * grid[1] * grid[2] * grid[3] * 3u;
+    if ((size_t)(values - lut) + clut_values * 2u > length) {
+        return 0;
+    }
+    for (pixel = 0u; pixel < count; ++pixel) {
+        double input[4];
+        size_t low_index[4];
+        size_t high_index[4];
+        double fraction[4];
+        double pcs[3] = {0.0, 0.0, 0.0};
+        size_t corner;
+        size_t c;
+        size_t oc;
+        for (c = 0u; c < 4u; ++c) {
+            double scaled = (double)cmyk[pixel * 4u + c] / 255.0 *
+                            (double)(grid[c] - 1u);
+            double base = floor(scaled);
+            if (base > (double)(grid[c] - 2u)) base = (double)(grid[c] - 2u);
+            if (base < 0.0) base = 0.0;
+            low_index[c] = (size_t)base;
+            high_index[c] = low_index[c] + 1u;
+            fraction[c] = scaled - base;
+        }
+        for (corner = 0u; corner < 16u; ++corner) {
+            size_t index = 0u;
+            double weight = 1.0;
+            for (c = 0u; c < 4u; ++c) {
+                int use_high = (corner >> c) & 1;
+                size_t coord = use_high ? high_index[c] : low_index[c];
+                index = index * (size_t)grid[c] + coord;
+                weight *= use_high ? fraction[c] : (1.0 - fraction[c]);
+            }
+            for (oc = 0u; oc < 3u; ++oc) {
+                size_t pos = (index * 3u + oc) * 2u;
+                uint32_t raw = ((uint32_t)values[pos] << 8) | values[pos + 1u];
+                pcs[oc] += weight * (double)raw / 65535.0;
+            }
+        }
+        for (oc = 0u; oc < 3u; ++oc) {
+            pcs[oc] = qw_pdf_icc_curve16(b_curve[oc], b_available[oc], pcs[oc]);
+            if (pcs[oc] < 0.0) pcs[oc] = 0.0;
+            if (pcs[oc] > 1.0) pcs[oc] = 1.0;
+        }
+        if (qw_pdf_icc_pcs_is_lab(profile, size)) {
+            static const double white[3] = {0.9642, 1.0, 0.8249};
+            qw_pdf_lab_to_rgb(pcs[0] * 100.0, pcs[1] * 255.0 - 128.0,
+                              pcs[2] * 255.0 - 128.0, white,
+                              cmyk + pixel * 3u);
+        } else {
+            qw_pdf_icc_xyz_to_rgb(pcs[0], pcs[1], pcs[2],
                                   cmyk + pixel * 3u);
         }
     }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.46.0 - 2026-12-11
+
+- ICC A2B0 mAB (lut16Type) for CMYK: B curves plus the CLUT, with the
+  same Lab/XYZ PCS handling. Profiles needing A/M curves or a matrix
+  keep the existing fallback. Adds an image-icc-mab fixture.
+
+
 ## 0.45.0 - 2026-12-11
 
 - ICC A2B0 mft1 (8-bit CLUT, no tables) for CMYK profiles, with the same
