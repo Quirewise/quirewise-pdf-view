@@ -890,6 +890,10 @@ static void qw_pdf_icc_xyz_to_rgb(double x, double y, double z, uint8_t out[3]) 
 
 /* CMYK -> PCS XYZ through an A2B0 mft2 lookup, then to sRGB. Returns 0 when
  * the profile has no usable A2B0 table. */
+static int qw_pdf_icc_pcs_is_lab(const uint8_t *profile, size_t size) {
+    return size >= 24u && memcmp(profile + 20u, "Lab ", 4) == 0;
+}
+
 static int qw_pdf_icc_convert_cmyk(uint8_t *cmyk, size_t count,
                                    const uint8_t *profile, size_t size) {
     size_t offset = 0u;
@@ -975,8 +979,16 @@ static int qw_pdf_icc_convert_cmyk(uint8_t *cmyk, size_t count,
                                              xyz[oc]);
             xyz[oc] = mapped;
         }
-        qw_pdf_icc_xyz_to_rgb(xyz[0], xyz[1], xyz[2],
-                              cmyk + pixel * 3u);
+        if (qw_pdf_icc_pcs_is_lab(profile, size)) {
+            static const double white[3] = {0.9642, 1.0, 0.8249};
+            double L = xyz[0] * 100.0;
+            double a = xyz[1] * 255.0 - 128.0;
+            double b = xyz[2] * 255.0 - 128.0;
+            qw_pdf_lab_to_rgb(L, a, b, white, cmyk + pixel * 3u);
+        } else {
+            qw_pdf_icc_xyz_to_rgb(xyz[0], xyz[1], xyz[2],
+                                  cmyk + pixel * 3u);
+        }
     }
     return 1;
 }

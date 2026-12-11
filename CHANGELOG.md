@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.43.0 - 2026-12-11
+
+- ICCBased Lab PCS: profiles whose PCS signature is Lab convert A2B0
+  output through L*/a*/b* into sRGB (D50 white). XYZ profiles keep the
+  existing path.
+
+
 ## 0.42.0 - 2026-12-11
 
 - Line grouping follows the text direction: vertical baselines (from the text-space matrix, else bbox aspect) cluster by x centre, horizontal text by y centre. Adds a text-rotated-lines fixture whose parallel rotated lines get distinct line ids.
