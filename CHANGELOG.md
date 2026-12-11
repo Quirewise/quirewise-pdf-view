@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.55.0 - 2026-12-11
+
+- ICC RGB profiles with an A2B0 mAB tag now use the full lut16Type
+  pipeline (A curves, 3D CLUT, M curves, optional 3x3 matrix, B
+  curves) before falling back to the rXYZ/rTRC matrix path.
+
+
 ## 0.54.0 - 2026-12-11
 
 - The text-layer example now also exercises qw_pdf_view_page_char_quads

@@ -799,6 +799,9 @@ static double qw_pdf_icc_srgb_encode(double value) {
     return 1.055 * pow(value, 1.0 / 2.4) - 0.055;
 }
 
+static int qw_pdf_icc_convert_rgb_mab(uint8_t *rgb, size_t count,
+                                       const uint8_t *profile, size_t size);
+
 static void qw_pdf_icc_convert_rgb(uint8_t *samples, size_t count,
                                    const uint8_t *profile, size_t size) {
     const uint8_t *rx;
@@ -1385,6 +1388,168 @@ static double qw_pdf_icc_curve16(const uint8_t *curve, size_t available,
                65535.0;
         return low + (high - low) * fraction;
     }
+}
+
+/* RGB -> PCS through a 3-input mAB tag. Supports the A curves, the 3D CLUT,
+ * the M curves, the optional 3x3 matrix and the B curves, i.e. the full
+ * lut16Type pipeline for three-component device spaces. */
+static int qw_pdf_icc_convert_rgb_mab(uint8_t *rgb, size_t count,
+                                      const uint8_t *profile, size_t size) {
+    size_t offset;
+    size_t length;
+    const uint8_t *lut;
+    size_t in_channels;
+    size_t out_channels;
+    uint32_t b_offset;
+    uint32_t matrix_offset;
+    uint32_t m_offset;
+    uint32_t clut_offset;
+    uint32_t a_offset;
+    const uint8_t *clut;
+    uint8_t grid[3];
+    const uint8_t *values;
+    const uint8_t *a_curve[3] = {NULL, NULL, NULL};
+    const uint8_t *m_curve[3] = {NULL, NULL, NULL};
+    const uint8_t *b_curve[3] = {NULL, NULL, NULL};
+    size_t a_available[3] = {0u, 0u, 0u};
+    size_t m_available[3] = {0u, 0u, 0u};
+    size_t b_available[3] = {0u, 0u, 0u};
+    double matrix[9];
+    size_t c;
+    size_t pixel;
+
+    if (rgb == NULL || count == 0u || profile == NULL) return 0;
+    if (!qw_pdf_icc_tag(profile, size, "A2B0", &offset, &length)) return 0;
+    lut = profile + offset;
+    if (length < 32u || memcmp(lut, "mAB ", 4) != 0) return 0;
+    in_channels = lut[8];
+    out_channels = lut[9];
+    if (in_channels != 3u || out_channels != 3u) return 0;
+    b_offset = qw_pdf_icc_cmyk_u32(lut + 12u);
+    matrix_offset = qw_pdf_icc_cmyk_u32(lut + 16u);
+    m_offset = qw_pdf_icc_cmyk_u32(lut + 20u);
+    clut_offset = qw_pdf_icc_cmyk_u32(lut + 24u);
+    a_offset = qw_pdf_icc_cmyk_u32(lut + 28u);
+    if (clut_offset == 0u) return 0;
+    if (matrix_offset != 0u && qw_pdf_icc_pcs_is_lab(profile, size)) {
+        return 0;
+    }
+    for (c = 0u; c < 3u; ++c) {
+        if (b_offset != 0u) {
+            uint32_t curve_offset =
+                qw_pdf_icc_cmyk_u32(lut + b_offset + c * 4u);
+            if (curve_offset != 0u) {
+                if ((size_t)curve_offset + 12u > length) return 0;
+                b_curve[c] = lut + curve_offset;
+                b_available[c] = length - curve_offset;
+            }
+        }
+        if (m_offset != 0u) {
+            uint32_t curve_offset =
+                qw_pdf_icc_cmyk_u32(lut + m_offset + c * 4u);
+            if (curve_offset != 0u) {
+                if ((size_t)curve_offset + 12u > length) return 0;
+                m_curve[c] = lut + curve_offset;
+                m_available[c] = length - curve_offset;
+            }
+        }
+        if (a_offset != 0u) {
+            uint32_t curve_offset =
+                qw_pdf_icc_cmyk_u32(lut + a_offset + c * 4u);
+            if (curve_offset != 0u) {
+                if ((size_t)curve_offset + 12u > length) return 0;
+                a_curve[c] = lut + curve_offset;
+                a_available[c] = length - curve_offset;
+            }
+        }
+    }
+    for (c = 0u; c < 9u; ++c) matrix[c] = 0.0;
+    matrix[0] = 1.0;
+    matrix[4] = 1.0;
+    matrix[8] = 1.0;
+    if (matrix_offset != 0u) {
+        size_t k;
+        if ((size_t)matrix_offset + 36u > length) return 0;
+        for (k = 0u; k < 9u; ++k) {
+            matrix[k] = qw_pdf_icc_s15(lut + matrix_offset + k * 4u);
+        }
+    }
+    clut = lut + clut_offset;
+    grid[0] = clut[0];
+    grid[1] = clut[1];
+    grid[2] = clut[2];
+    if (grid[0] < 2u || grid[1] < 2u || grid[2] < 2u) return 0;
+    if (clut[3] != 2u) return 0;
+    values = clut + 4u;
+    if ((size_t)(values - lut) + (size_t)grid[0] * grid[1] * grid[2] * 3u * 2u >
+        length) {
+        return 0;
+    }
+    for (pixel = 0u; pixel < count; ++pixel) {
+        double scaled[3];
+        size_t low[3];
+        size_t high[3];
+        double fraction[3];
+        double pcs[3] = {0.0, 0.0, 0.0};
+        double xyz[3];
+        size_t corner;
+        for (c = 0u; c < 3u; ++c) {
+            double sample = (double)rgb[pixel * 3u + c] / 255.0;
+            double base;
+            if (a_curve[c] != NULL) {
+                sample = qw_pdf_icc_curve16(a_curve[c], a_available[c],
+                                            sample);
+            }
+            scaled[c] = sample * (double)(grid[c] - 1u);
+            base = floor(scaled[c]);
+            if (base > (double)(grid[c] - 2u)) base = (double)(grid[c] - 2u);
+            if (base < 0.0) base = 0.0;
+            low[c] = (size_t)base;
+            high[c] = low[c] + 1u;
+            fraction[c] = scaled[c] - base;
+        }
+        for (corner = 0u; corner < 8u; ++corner) {
+            size_t index = 0u;
+            double weight = 1.0;
+            for (c = 0u; c < 3u; ++c) {
+                int use_high = (corner >> c) & 1;
+                size_t coord = use_high ? high[c] : low[c];
+                index = index * (size_t)grid[c] + coord;
+                weight *= use_high ? fraction[c] : (1.0 - fraction[c]);
+            }
+            for (c = 0u; c < 3u; ++c) {
+                size_t pos = index * 3u + c;
+                uint32_t value =
+                    ((uint32_t)values[pos * 2u] << 8) | values[pos * 2u + 1u];
+                pcs[c] += weight * (double)value / 65535.0;
+            }
+        }
+        for (c = 0u; c < 3u; ++c) {
+            if (m_curve[c] != NULL) {
+                pcs[c] = qw_pdf_icc_curve16(m_curve[c], m_available[c],
+                                            pcs[c]);
+            }
+        }
+        xyz[0] = matrix[0] * pcs[0] + matrix[1] * pcs[1] + matrix[2] * pcs[2];
+        xyz[1] = matrix[3] * pcs[0] + matrix[4] * pcs[1] + matrix[5] * pcs[2];
+        xyz[2] = matrix[6] * pcs[0] + matrix[7] * pcs[1] + matrix[8] * pcs[2];
+        for (c = 0u; c < 3u; ++c) {
+            if (b_curve[c] != NULL) {
+                xyz[c] = qw_pdf_icc_curve16(b_curve[c], b_available[c],
+                                            xyz[c]);
+            }
+        }
+        if (qw_pdf_icc_pcs_is_lab(profile, size)) {
+            static const double white[3] = {0.9642, 1.0, 0.8249};
+            qw_pdf_lab_to_rgb(xyz[0] * 100.0, xyz[1] * 255.0 - 128.0,
+                              xyz[2] * 255.0 - 128.0, white,
+                              rgb + pixel * 3u);
+        } else {
+            qw_pdf_icc_xyz_to_rgb(xyz[0], xyz[1], xyz[2],
+                                  rgb + pixel * 3u);
+        }
+    }
+    return 1;
 }
 
 /* CMYK -> PCS through an A2B0 mAB (lut16Type) tag. Only the B curves plus the
@@ -2084,9 +2249,14 @@ static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
                 qw_buffer_init(&icc_buffer);
                 if (qw_pdf_stream_decode(document, profile, &icc_buffer,
                                          &icc_error) == QW_STATUS_OK) {
-                    qw_pdf_icc_convert_rgb(copy, (size_t)out->width *
-                                                     out->height,
-                                           icc_buffer.data, icc_buffer.size);
+                    if (!qw_pdf_icc_convert_rgb_mab(
+                            copy, (size_t)out->width * out->height,
+                            icc_buffer.data, icc_buffer.size)) {
+                        qw_pdf_icc_convert_rgb(copy, (size_t)out->width *
+                                                         out->height,
+                                               icc_buffer.data,
+                                               icc_buffer.size);
+                    }
                 }
                 qw_buffer_free(&icc_buffer);
             }
