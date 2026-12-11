@@ -1290,6 +1290,40 @@ static void test_rotated_char_quads(void) {
     qw_pdf_view_close(doc);
 }
 
+
+
+
+static void test_rotated_line_ids(void) {
+    char path[1024];
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewPageText text;
+    const QwPdfViewRun *first = NULL;
+    const QwPdfViewRun *second = NULL;
+    size_t i;
+    snprintf(path, sizeof(path), "%s/text-rotated-lines.pdf", data_dir());
+    check(qw_pdf_view_open_file(path, NULL, &doc, NULL) == QW_STATUS_OK,
+          "rotated lines fixture opens");
+    if (doc == NULL) return;
+    memset(&text, 0, sizeof(text));
+    check(qw_pdf_view_page_text(doc, 0u, &text) == QW_STATUS_OK,
+          "rotated lines page text");
+    for (i = 0u; i < text.run_count; ++i) {
+        if (text.runs[i].text == NULL) continue;
+        if (first == NULL) first = &text.runs[i];
+        else second = &text.runs[i];
+    }
+    check(first != NULL && second != NULL, "two rotated text runs");
+    if (first != NULL && second != NULL) {
+        check(strcmp(first->text, "AB") == 0 &&
+                  strcmp(second->text, "CD") == 0,
+              "rotated line texts");
+        check(first->line_id != second->line_id,
+              "parallel rotated lines get distinct ids");
+    }
+    qw_pdf_view_page_text_free(&text);
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -1298,6 +1332,7 @@ int main(void) {
     test_text_line_ids();
     test_char_quads();
     test_rotated_char_quads();
+    test_rotated_line_ids();
     test_image_blobs();
     test_fonts();
     test_font_differences();

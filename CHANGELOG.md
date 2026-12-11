@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.42.0 - 2026-12-11
+
+- Line grouping follows the text direction: vertical baselines (from the text-space matrix, else bbox aspect) cluster by x centre, horizontal text by y centre. Adds a text-rotated-lines fixture whose parallel rotated lines get distinct line ids.
+
+
 ## 0.41.0 - 2026-12-11
 
 - CalRGB: /WhitePoint, /Gamma (single or per-channel) and /Matrix are applied, the white point is normalised onto D50 and the result is sRGB encoded. Adds an image-calrgb fixture (red stays red, neutral 128 becomes 188).

@@ -432,8 +432,12 @@ QwStatus qw_pdf_view_page_text(QwPdfViewDoc *doc, size_t index,
         size_t i;
         double line_y0 = 0.0;
         double line_y1 = 0.0;
+        double line_proj = 0.0;
+        double text_key = 0.0;
         size_t line_id = 0u;
+        size_t text_line_id = 0u;
         int have_line = 0;
+        int have_text_line = 0;
 
         if (runs == NULL) {
             qw_arena_destroy(arena);
@@ -483,9 +487,35 @@ QwStatus qw_pdf_view_page_text(QwPdfViewDoc *doc, size_t index,
                 return QW_STATUS_ERR_OUT_OF_MEMORY;
             }
 
-            /* Visual-line grouping: a run joins the current line while its
-             * vertical span overlaps the line's span by more than half of the
-             * shorter height. */
+            if (run->text != NULL && !run->is_image) {
+                double width = run->bbox.x1 - run->bbox.x0;
+                double height = run->bbox.y1 - run->bbox.y0;
+                int vertical;
+                if (fabs(run->tm_a) + fabs(run->tm_b) > 0.0) {
+                    vertical = fabs(run->tm_b) > fabs(run->tm_a);
+                } else {
+                    vertical = height > width;
+                }
+                double key = vertical ? (run->bbox.x0 + run->bbox.x1) * 0.5
+                                      : (run->bbox.y0 + run->bbox.y1) * 0.5;
+                double tolerance = vertical ? width * 0.5 : height * 0.5;
+                if (tolerance < 2.0) {
+                    tolerance = 2.0;
+                }
+                if (!have_text_line || fabs(key - text_key) > tolerance) {
+                    if (have_text_line) {
+                        ++text_line_id;
+                    }
+                    text_key = key;
+                    have_text_line = 1;
+                }
+                run->line_id = text_line_id;
+                line_id = text_line_id;
+                have_line = 1;
+                line_y0 = run->bbox.y0;
+                line_y1 = run->bbox.y1;
+                continue;
+            }
             if (!have_line) {
                 have_line = 1;
                 line_id = 0u;
