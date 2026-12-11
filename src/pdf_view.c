@@ -1030,6 +1030,21 @@ static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
         }
     }
     out->size = payload_size;
+    {
+        QwPdfObj *decode = qw_pdf_resolve(
+            document, qw_pdf_stream_dict_get(document, stream, "Decode"));
+        if (decode != NULL && decode->kind == QW_PDF_ARRAY &&
+            (decode->value.array.count == 2u ||
+             decode->value.array.count >= 6u)) {
+            size_t count = decode->value.array.count == 2u ? 2u : 6u;
+            size_t d;
+            for (d = 0u; d < count; ++d) {
+                out->decode[d] = qw_pdf_obj_number(
+                    document, qw_pdf_array_get(document, decode, d), 0.0);
+            }
+            out->has_decode = 1;
+        }
+    }
     if (out->name == NULL || out->media_type == NULL) {
         free((void *)out->name);
         free((void *)out->media_type);
