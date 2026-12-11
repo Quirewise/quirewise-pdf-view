@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.45.0 - 2026-12-11
+
+- ICC A2B0 mft1 (8-bit CLUT, no tables) for CMYK profiles, with the same
+  Lab/XYZ PCS handling as mft2. Adds an image-icc-mft1 fixture.
+
+
 ## 0.44.0 - 2026-12-11
 
 - CalGray: /WhitePoint and /Gamma are applied; the gray value is CIE

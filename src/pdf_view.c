@@ -894,6 +894,10 @@ static int qw_pdf_icc_pcs_is_lab(const uint8_t *profile, size_t size) {
     return size >= 24u && memcmp(profile + 20u, "Lab ", 4) == 0;
 }
 
+static int qw_pdf_icc_convert_cmyk_mft1(uint8_t *cmyk, size_t count,
+                                        const uint8_t *profile,
+                                        size_t size);
+
 static int qw_pdf_icc_convert_cmyk(uint8_t *cmyk, size_t count,
                                    const uint8_t *profile, size_t size) {
     size_t offset = 0u;
@@ -910,6 +914,9 @@ static int qw_pdf_icc_convert_cmyk(uint8_t *cmyk, size_t count,
     size_t clut_values;
     size_t pixel;
 
+    if (qw_pdf_icc_convert_cmyk_mft1(cmyk, count, profile, size)) {
+        return 1;
+    }
     if (!qw_pdf_icc_tag(profile, size, "A2B0", &offset, &length)) {
         return 0;
     }
@@ -1166,6 +1173,85 @@ static void qw_pdf_calgray_convert(const uint8_t *gray, uint8_t *rgb,
         xyz[2] = 0.8249 * y / wy;
         qw_pdf_icc_xyz_to_rgb(xyz[0], xyz[1], xyz[2], rgb + i * 3u);
     }
+}
+
+
+/* CMYK -> PCS through an A2B0 mft1 (8-bit CLUT, no tables). */
+static int qw_pdf_icc_convert_cmyk_mft1(uint8_t *cmyk, size_t count,
+                                        const uint8_t *profile,
+                                        size_t size) {
+    size_t offset = 0u;
+    size_t length = 0u;
+    const uint8_t *lut;
+    size_t in_channels;
+    size_t out_channels;
+    size_t grid;
+    const uint8_t *clut;
+    size_t clut_values;
+    size_t pixel;
+
+    if (!qw_pdf_icc_tag(profile, size, "A2B0", &offset, &length)) {
+        return 0;
+    }
+    lut = profile + offset;
+    if (length < 48u || memcmp(lut, "mft1", 4) != 0) {
+        return 0;
+    }
+    in_channels = lut[8];
+    out_channels = lut[9];
+    grid = lut[10];
+    if (in_channels != 4u || out_channels != 3u || grid < 2u) {
+        return 0;
+    }
+    clut_values = grid * grid * grid * grid * 3u;
+    clut = lut + 48u;
+    if ((size_t)(clut - lut) + clut_values > length) {
+        return 0;
+    }
+    for (pixel = 0u; pixel < count; ++pixel) {
+        double input[4];
+        size_t low_index[4];
+        size_t high_index[4];
+        double fraction[4];
+        double xyz[3] = {0.0, 0.0, 0.0};
+        size_t corner;
+        size_t ic;
+        size_t oc;
+        for (ic = 0u; ic < 4u; ++ic) {
+            double scaled = (double)cmyk[pixel * 4u + ic] / 255.0 *
+                            (double)(grid - 1u);
+            double base = floor(scaled);
+            if (base > (double)(grid - 2u)) base = (double)(grid - 2u);
+            if (base < 0.0) base = 0.0;
+            low_index[ic] = (size_t)base;
+            high_index[ic] = low_index[ic] + 1u;
+            fraction[ic] = scaled - base;
+        }
+        for (corner = 0u; corner < 16u; ++corner) {
+            size_t index = 0u;
+            double weight = 1.0;
+            for (ic = 0u; ic < 4u; ++ic) {
+                int use_high = (corner >> ic) & 1;
+                size_t coord = use_high ? high_index[ic] : low_index[ic];
+                index = index * grid + coord;
+                weight *= use_high ? fraction[ic] : (1.0 - fraction[ic]);
+            }
+            for (oc = 0u; oc < 3u; ++oc) {
+                xyz[oc] += weight *
+                           ((double)clut[index * 3u + oc] / 255.0);
+            }
+        }
+        if (qw_pdf_icc_pcs_is_lab(profile, size)) {
+            static const double white[3] = {0.9642, 1.0, 0.8249};
+            qw_pdf_lab_to_rgb(xyz[0] * 100.0, xyz[1] * 255.0 - 128.0,
+                              xyz[2] * 255.0 - 128.0, white,
+                              cmyk + pixel * 3u);
+        } else {
+            qw_pdf_icc_xyz_to_rgb(xyz[0], xyz[1], xyz[2],
+                                  cmyk + pixel * 3u);
+        }
+    }
+    return 1;
 }
 
 static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
