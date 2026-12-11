@@ -1264,6 +1264,32 @@ static void test_char_quads(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_rotated_char_quads(void) {
+    char path[1024];
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewCharQuad *quads = NULL;
+    size_t count = 0u;
+
+    snprintf(path, sizeof(path), "%s/text-rotated.pdf", data_dir());
+    check(qw_pdf_view_open_file(path, NULL, &doc, NULL) == QW_STATUS_OK,
+          "rotated text fixture opens");
+    if (doc == NULL) return;
+    check(qw_pdf_view_page_char_quads(doc, 0u, &quads, &count) == QW_STATUS_OK,
+          "rotated quads collected");
+    check(count == 2u, "two rotated characters");
+    if (count == 2u) {
+        check(quads[0].code == 'A' && quads[1].code == 'B',
+              "rotated codes preserved");
+        check(quads[0].corners[1].y - quads[0].corners[0].y > 3.0,
+              "rotated baseline advances upward");
+        check(quads[0].corners[1].x - quads[0].corners[0].x < 1.0,
+              "rotated baseline has no horizontal advance");
+    }
+    free(quads);
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
@@ -1271,6 +1297,7 @@ int main(void) {
     test_text_layer();
     test_text_line_ids();
     test_char_quads();
+    test_rotated_char_quads();
     test_image_blobs();
     test_fonts();
     test_font_differences();

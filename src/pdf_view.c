@@ -448,6 +448,12 @@ QwStatus qw_pdf_view_page_text(QwPdfViewDoc *doc, size_t index,
             run->bbox.y1 = source->bbox.y1;
             run->font_size = source->font_size;
             run->color = source->color;
+            run->origin_x = source->origin_x;
+            run->origin_y = source->origin_y;
+            run->tm_a = source->tm_a;
+            run->tm_b = source->tm_b;
+            run->tm_c = source->tm_c;
+            run->tm_d = source->tm_d;
             run->is_image = source->is_image;
             run->image_width = source->image_width;
             run->image_height = source->image_height;
@@ -2137,12 +2143,16 @@ QwStatus qw_pdf_view_page_char_quads(const QwPdfViewDoc *doc,
         const uint8_t *bytes = (const uint8_t *)run->text;
         size_t length = run->text != NULL ? strlen(run->text) : 0u;
         double pen_x;
+        double pen_y;
         size_t pos = 0u;
         if (run->text == NULL || run->is_image || run->font_name == NULL ||
             run->font_size <= 0.0) {
             continue;
         }
-        pen_x = run->bbox.x0;
+        pen_x = run->origin_x != 0.0 || run->origin_y != 0.0
+                    ? run->origin_x
+                    : run->bbox.x0;
+        pen_y = run->origin_y;
         while (pos < length) {
             size_t next = pos + 1u;
             double advance = 0.0;
@@ -2182,13 +2192,73 @@ QwStatus qw_pdf_view_page_char_quads(const QwPdfViewDoc *doc,
                 quads = next_quads;
                 capacity = grown;
             }
-            quads[count].bbox.x0 = pen_x;
-            quads[count].bbox.x1 = pen_x + advance;
-            quads[count].bbox.y0 = run->bbox.y0;
-            quads[count].bbox.y1 = run->bbox.y1;
+            {
+                double dir_x = run->tm_a;
+                double dir_y = run->tm_b;
+                double up_x = run->tm_c;
+                double up_y = run->tm_d;
+                double dir_len = sqrt(dir_x * dir_x + dir_y * dir_y);
+                double up_len = sqrt(up_x * up_x + up_y * up_y);
+                double height = run->font_size * 0.8;
+
+                if (dir_len <= 0.0) {
+                    dir_x = 1.0;
+                    dir_y = 0.0;
+                    dir_len = 1.0;
+                }
+                if (up_len <= 0.0) {
+                    up_x = 0.0;
+                    up_y = 1.0;
+                    up_len = 1.0;
+                }
+                dir_x /= dir_len;
+                dir_y /= dir_len;
+                up_x /= up_len;
+                up_y /= up_len;
+                quads[count].corners[0].x = pen_x;
+                quads[count].corners[0].y = pen_y;
+                quads[count].corners[1].x = pen_x + dir_x * advance;
+                quads[count].corners[1].y = pen_y + dir_y * advance;
+                quads[count].corners[2].x =
+                    quads[count].corners[1].x + up_x * height;
+                quads[count].corners[2].y =
+                    quads[count].corners[1].y + up_y * height;
+                quads[count].corners[3].x =
+                    quads[count].corners[0].x + up_x * height;
+                quads[count].corners[3].y =
+                    quads[count].corners[0].y + up_y * height;
+            }
+            {
+                int c;
+                quads[count].bbox.x0 = quads[count].corners[0].x;
+                quads[count].bbox.x1 = quads[count].corners[0].x;
+                quads[count].bbox.y0 = quads[count].corners[0].y;
+                quads[count].bbox.y1 = quads[count].corners[0].y;
+                for (c = 0; c < 4; ++c) {
+                    if (quads[count].corners[c].x < quads[count].bbox.x0)
+                        quads[count].bbox.x0 = quads[count].corners[c].x;
+                    if (quads[count].corners[c].x > quads[count].bbox.x1)
+                        quads[count].bbox.x1 = quads[count].corners[c].x;
+                    if (quads[count].corners[c].y < quads[count].bbox.y0)
+                        quads[count].bbox.y0 = quads[count].corners[c].y;
+                    if (quads[count].corners[c].y > quads[count].bbox.y1)
+                        quads[count].bbox.y1 = quads[count].corners[c].y;
+                }
+            }
             quads[count].line_id = run->line_id;
             quads[count].code = code;
-            pen_x += advance;
+            {
+                double step_x = run->tm_a;
+                double step_y = run->tm_b;
+                double step_len = sqrt(step_x * step_x + step_y * step_y);
+                if (step_len <= 0.0) {
+                    step_x = 1.0;
+                    step_y = 0.0;
+                    step_len = 1.0;
+                }
+                pen_x += step_x / step_len * advance;
+                pen_y += step_y / step_len * advance;
+            }
             ++count;
             pos = next;
         }

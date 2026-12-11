@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.39.0 - 2026-12-11
+
+- Rotated text quads: QwPdfViewCharQuad carries four corners following the baseline and up vectors (ABI 33); text runs expose origin and text-space linear part. Adds text-rotated fixture; codes A/B keep a vertical baseline.
+
+
 ## 0.38.0 - 2026-12-11
 
 - Character quads now carry the source character code: text runs are split per UTF-8 sequence using the font advance, so QwPdfViewCharQuad.code is populated (A/B/C/D in the text-lines test). Rasterised text-layer runs remain a code-0 fallback.

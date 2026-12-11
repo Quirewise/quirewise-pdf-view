@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 32u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 33u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -80,14 +80,25 @@ typedef struct QwPdfViewRun {
     uint32_t image_height;
     const uint8_t *image_data;    /* image placeholder payload, may be NULL */
     size_t image_size;
+    /* Text layout (text runs): baseline origin and text-space linear part. */
+    double origin_x;
+    double origin_y;
+    double tm_a, tm_b, tm_c, tm_d;
 } QwPdfViewRun;
 
-/* One character quad of the page text layer (R5). The run geometry is the
- * same data reported by per-character runs; `code` is reserved (0 for now). */
+typedef struct QwPdfViewPoint {
+    double x;
+    double y;
+} QwPdfViewPoint;
+
+/* One character quad of the page text layer (R5). `corners` follow the text
+ * baseline (origin, advance, advance+up, up), so rotated text keeps a true
+ * quadrilateral; `bbox` is the axis-aligned envelope. */
 typedef struct QwPdfViewCharQuad {
-    QwPdfViewBox bbox;   /* default user space, points */
-    size_t line_id;      /* visual line id shared with text runs */
-    uint32_t code;       /* source character code (UTF-8 decoded) */
+    QwPdfViewBox bbox;      /* axis-aligned envelope, default user space */
+    size_t line_id;         /* visual line id shared with text runs */
+    uint32_t code;          /* source character code (UTF-8 decoded) */
+    QwPdfViewPoint corners[4];
 } QwPdfViewCharQuad;
 
 /* Collects the character quads of page `index`. The caller owns the array and
