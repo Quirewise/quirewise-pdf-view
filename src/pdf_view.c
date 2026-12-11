@@ -2118,6 +2118,7 @@ QwStatus qw_pdf_view_page_char_quads(const QwPdfViewDoc *doc,
     QwPdfViewPageText text;
     QwPdfViewCharQuad *quads = NULL;
     size_t count = 0u;
+    size_t capacity = 0u;
     size_t i;
     QwStatus status;
 
@@ -2132,26 +2133,90 @@ QwStatus qw_pdf_view_page_char_quads(const QwPdfViewDoc *doc,
         return status;
     }
     for (i = 0u; i < text.run_count; ++i) {
-        if (text.runs[i].text == NULL) {
-            ++count;
-        }
-    }
-    if (count != 0u) {
-        quads = (QwPdfViewCharQuad *)calloc(count, sizeof(*quads));
-        if (quads == NULL) {
-            qw_pdf_view_page_text_free(&text);
-            return QW_STATUS_ERR_OUT_OF_MEMORY;
-        }
-    }
-    count = 0u;
-    for (i = 0u; i < text.run_count; ++i) {
-        if (text.runs[i].text != NULL) {
+        const QwPdfViewRun *run = &text.runs[i];
+        const uint8_t *bytes = (const uint8_t *)run->text;
+        size_t length = run->text != NULL ? strlen(run->text) : 0u;
+        double pen_x;
+        size_t pos = 0u;
+        if (run->text == NULL || run->is_image || run->font_name == NULL ||
+            run->font_size <= 0.0) {
             continue;
         }
-        quads[count].bbox = text.runs[i].bbox;
-        quads[count].line_id = text.runs[i].line_id;
-        quads[count].code = 0u;
-        ++count;
+        pen_x = run->bbox.x0;
+        while (pos < length) {
+            size_t next = pos + 1u;
+            double advance = 0.0;
+            uint32_t code = 0u;
+            if ((bytes[pos] & 0x80u) == 0u) {
+                code = bytes[pos];
+                next = pos + 1u;
+            } else if ((bytes[pos] & 0xE0u) == 0xC0u && pos + 1u < length) {
+                code = ((uint32_t)(bytes[pos] & 0x1Fu) << 6) |
+                       (bytes[pos + 1u] & 0x3Fu);
+                next = pos + 2u;
+            } else if ((bytes[pos] & 0xF0u) == 0xE0u && pos + 2u < length) {
+                code = ((uint32_t)(bytes[pos] & 0x0Fu) << 12) |
+                       ((uint32_t)(bytes[pos + 1u] & 0x3Fu) << 6) |
+                       (bytes[pos + 2u] & 0x3Fu);
+                next = pos + 3u;
+            } else {
+                code = bytes[pos];
+                next = pos + 1u;
+            }
+            if (qw_pdf_view_text_width(doc, page_index, run->font_name,
+                                       run->font_size, bytes + pos,
+                                       next - pos, &advance) != QW_STATUS_OK ||
+                advance <= 0.0) {
+                advance = run->bbox.x1 - run->bbox.x0;
+            }
+            if (capacity == count) {
+                size_t grown = capacity == 0u ? 32u : capacity * 2u;
+                QwPdfViewCharQuad *next_quads =
+                    (QwPdfViewCharQuad *)realloc(quads,
+                                                 grown * sizeof(*quads));
+                if (next_quads == NULL) {
+                    free(quads);
+                    qw_pdf_view_page_text_free(&text);
+                    return QW_STATUS_ERR_OUT_OF_MEMORY;
+                }
+                quads = next_quads;
+                capacity = grown;
+            }
+            quads[count].bbox.x0 = pen_x;
+            quads[count].bbox.x1 = pen_x + advance;
+            quads[count].bbox.y0 = run->bbox.y0;
+            quads[count].bbox.y1 = run->bbox.y1;
+            quads[count].line_id = run->line_id;
+            quads[count].code = code;
+            pen_x += advance;
+            ++count;
+            pos = next;
+        }
+    }
+    if (count == 0u) {
+        /* Fallback: visually placed text-layer runs carry no source codes. */
+        for (i = 0u; i < text.run_count; ++i) {
+            if (text.runs[i].text != NULL) {
+                continue;
+            }
+            if (capacity == count) {
+                size_t grown = capacity == 0u ? 8u : capacity * 2u;
+                QwPdfViewCharQuad *next_quads =
+                    (QwPdfViewCharQuad *)realloc(quads,
+                                                 grown * sizeof(*quads));
+                if (next_quads == NULL) {
+                    free(quads);
+                    qw_pdf_view_page_text_free(&text);
+                    return QW_STATUS_ERR_OUT_OF_MEMORY;
+                }
+                quads = next_quads;
+                capacity = grown;
+            }
+            quads[count].bbox = text.runs[i].bbox;
+            quads[count].line_id = text.runs[i].line_id;
+            quads[count].code = 0u;
+            ++count;
+        }
     }
     *out_quads = quads;
     *out_count = count;

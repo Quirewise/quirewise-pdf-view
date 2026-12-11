@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.38.0 - 2026-12-11
+
+- Character quads now carry the source character code: text runs are split per UTF-8 sequence using the font advance, so QwPdfViewCharQuad.code is populated (A/B/C/D in the text-lines test). Rasterised text-layer runs remain a code-0 fallback.
+
+
 ## 0.37.0 - 2026-12-11
 
 - ICCBased CMYK: A2B0 mft2 LUT (4 input channels, 3 PCS outputs, CLUT interpolation) converts CMYK images to sRGB; profiles without A2B0 keep the existing CMYK formula.

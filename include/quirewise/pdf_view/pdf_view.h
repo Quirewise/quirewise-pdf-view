@@ -87,7 +87,7 @@ typedef struct QwPdfViewRun {
 typedef struct QwPdfViewCharQuad {
     QwPdfViewBox bbox;   /* default user space, points */
     size_t line_id;      /* visual line id shared with text runs */
-    uint32_t code;       /* reserved */
+    uint32_t code;       /* source character code (UTF-8 decoded) */
 } QwPdfViewCharQuad;
 
 /* Collects the character quads of page `index`. The caller owns the array and

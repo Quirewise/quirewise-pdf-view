@@ -1248,6 +1248,9 @@ static void test_char_quads(void) {
     check(count == 4u, "one quad per character");
     if (count == 4u) {
         check(quads[0].bbox.x0 < quads[1].bbox.x0, "first pair is left to right");
+        check(quads[0].code == 'A' && quads[1].code == 'B' &&
+                  quads[2].code == 'C' && quads[3].code == 'D',
+              "quads carry source character codes");
         check(quads[2].bbox.x0 < quads[3].bbox.x0,
               "second pair is left to right");
         check(quads[0].line_id != quads[2].line_id,
