@@ -1232,12 +1232,42 @@ static void test_text_line_ids(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_char_quads(void) {
+    char path[1024];
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewCharQuad *quads = NULL;
+    size_t count = 0u;
+
+    snprintf(path, sizeof(path), "%s/text-lines.pdf", data_dir());
+    check(qw_pdf_view_open_file(path, NULL, &doc, NULL) == QW_STATUS_OK,
+          "char quad fixture opens");
+    if (doc == NULL) return;
+    check(qw_pdf_view_page_char_quads(doc, 0u, &quads, &count) == QW_STATUS_OK,
+          "char quads collected");
+    check(count == 4u, "one quad per character");
+    if (count == 4u) {
+        check(quads[0].bbox.x0 < quads[1].bbox.x0, "first pair is left to right");
+        check(quads[2].bbox.x0 < quads[3].bbox.x0,
+              "second pair is left to right");
+        check(quads[0].line_id != quads[2].line_id,
+              "separate lines for the two pairs");
+        check(quads[0].bbox.y0 > quads[2].bbox.y0, "first line is above");
+        check(quads[0].bbox.x0 < quads[0].bbox.x1 &&
+                  quads[0].bbox.y0 < quads[0].bbox.y1,
+              "quad is non-degenerate");
+    }
+    free(quads);
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
     test_encryption();
     test_text_layer();
     test_text_line_ids();
+    test_char_quads();
     test_image_blobs();
     test_fonts();
     test_font_differences();

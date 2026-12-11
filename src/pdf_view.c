@@ -1830,6 +1830,55 @@ static QwPdfObj *qw_pdf_view_annotation_appearance(QwPdfDocument *document,
     return NULL;
 }
 
+
+QwStatus qw_pdf_view_page_char_quads(const QwPdfViewDoc *doc,
+                                     size_t page_index,
+                                     QwPdfViewCharQuad **out_quads,
+                                     size_t *out_count) {
+    QwPdfViewPageText text;
+    QwPdfViewCharQuad *quads = NULL;
+    size_t count = 0u;
+    size_t i;
+    QwStatus status;
+
+    if (doc == NULL || out_quads == NULL || out_count == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    *out_quads = NULL;
+    *out_count = 0u;
+    memset(&text, 0, sizeof(text));
+    status = qw_pdf_view_page_text((QwPdfViewDoc *)doc, page_index, &text);
+    if (status != QW_STATUS_OK) {
+        return status;
+    }
+    for (i = 0u; i < text.run_count; ++i) {
+        if (text.runs[i].text == NULL) {
+            ++count;
+        }
+    }
+    if (count != 0u) {
+        quads = (QwPdfViewCharQuad *)calloc(count, sizeof(*quads));
+        if (quads == NULL) {
+            qw_pdf_view_page_text_free(&text);
+            return QW_STATUS_ERR_OUT_OF_MEMORY;
+        }
+    }
+    count = 0u;
+    for (i = 0u; i < text.run_count; ++i) {
+        if (text.runs[i].text != NULL) {
+            continue;
+        }
+        quads[count].bbox = text.runs[i].bbox;
+        quads[count].line_id = text.runs[i].line_id;
+        quads[count].code = 0u;
+        ++count;
+    }
+    *out_quads = quads;
+    *out_count = count;
+    qw_pdf_view_page_text_free(&text);
+    return QW_STATUS_OK;
+}
+
 QwStatus qw_pdf_view_page_annotations(const QwPdfViewDoc *doc, size_t index,
                                       QwPdfViewPageAnnotations *out_annotations) {
     const QwPdfPage *page;

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.35.0 - 2026-12-11
+
+- R5 character quad API: qw_pdf_view_page_char_quads collects the
+  per-character bbox and line_id from the text layer (ABI 32); test
+  checks order, line separation and non-degenerate quads.
+
+
 ## 0.31.2 - 2026-12-11
 
 - R5 text layer coverage: text-lines fixture asserts combined text runs plus

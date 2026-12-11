@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 31u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 32u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -81,6 +81,21 @@ typedef struct QwPdfViewRun {
     const uint8_t *image_data;    /* image placeholder payload, may be NULL */
     size_t image_size;
 } QwPdfViewRun;
+
+/* One character quad of the page text layer (R5). The run geometry is the
+ * same data reported by per-character runs; `code` is reserved (0 for now). */
+typedef struct QwPdfViewCharQuad {
+    QwPdfViewBox bbox;   /* default user space, points */
+    size_t line_id;      /* visual line id shared with text runs */
+    uint32_t code;       /* reserved */
+} QwPdfViewCharQuad;
+
+/* Collects the character quads of page `index`. The caller owns the array and
+ * releases it with free(). */
+QW_API QwStatus qw_pdf_view_page_char_quads(const QwPdfViewDoc *doc,
+                                            size_t page_index,
+                                            QwPdfViewCharQuad **out_quads,
+                                            size_t *out_count);
 
 /* Snapshot of one page's runs. Release with qw_pdf_view_page_text_free(). */
 typedef struct QwPdfViewPageText {
