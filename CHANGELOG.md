@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.50.0 - 2026-12-11
+
+- ICC mAB A curves (input curves) are applied before the CLUT; B curves
+  are optional (offset 0 = identity). Fixes the CLUT precision byte
+  offset (input-channel count, not 16). mAB/mBA fixtures now prove the
+  conversion instead of matching the naive CMYK fallback.
+
+
 ## 0.49.0 - 2026-12-11
 
 - Reference counted handles: qw_pdf_view_retain / qw_pdf_view_release,
