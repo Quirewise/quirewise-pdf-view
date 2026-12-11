@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.37.0 - 2026-12-11
+
+- ICCBased CMYK: A2B0 mft2 LUT (4 input channels, 3 PCS outputs, CLUT interpolation) converts CMYK images to sRGB; profiles without A2B0 keep the existing CMYK formula.
+
+
 ## 0.36.0 - 2026-12-11
 
 - Lab colour space: /Lab images are converted to sRGB (white point

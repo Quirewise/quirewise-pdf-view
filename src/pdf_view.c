@@ -776,6 +776,174 @@ static void qw_pdf_lab_to_rgb(double L, double a, double b,
     out[2] = qw_pdf_lab_srgb(to_srgb[6] * x + to_srgb[7] * y + to_srgb[8] * z);
 }
 
+
+static uint32_t qw_pdf_icc_cmyk_u32(const uint8_t *data) {
+    return ((uint32_t)data[0] << 24) | ((uint32_t)data[1] << 16) |
+           ((uint32_t)data[2] << 8) | (uint32_t)data[3];
+}
+
+static int qw_pdf_icc_tag(const uint8_t *profile, size_t size,
+                          const char *signature, size_t *out_offset,
+                          size_t *out_length) {
+    uint32_t count;
+    uint32_t i;
+    if (profile == NULL || size < 132u) {
+        return 0;
+    }
+    count = qw_pdf_icc_cmyk_u32(profile + 128u);
+    if (count > (size - 132u) / 12u) {
+        return 0;
+    }
+    for (i = 0u; i < count; ++i) {
+        const uint8_t *entry = profile + 132u + (size_t)i * 12u;
+        if (memcmp(entry, signature, 4) == 0) {
+            uint32_t offset = qw_pdf_icc_cmyk_u32(entry + 4u);
+            uint32_t length = qw_pdf_icc_cmyk_u32(entry + 8u);
+            if (offset > size || length > size - offset) {
+                return 0;
+            }
+            *out_offset = offset;
+            *out_length = length;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static double qw_pdf_icc_table(const uint8_t *table, size_t entries,
+                               size_t index, double value) {
+    double position;
+    size_t base;
+    double fraction;
+    double low;
+    double high;
+    if (entries == 0u) {
+        return value;
+    }
+    if (entries == 1u) {
+        return (double)(((uint32_t)table[0] << 8) | table[1]) / 65535.0;
+    }
+    position = value * (double)(entries - 1u);
+    if (position < 0.0) position = 0.0;
+    if (position > (double)(entries - 1u)) position = (double)(entries - 1u);
+    base = (size_t)position;
+    if (base >= entries - 1u) {
+        base = entries - 2u;
+    }
+    fraction = position - (double)base;
+    low = (double)(((uint32_t)table[(index * entries + base) * 2u] << 8) |
+                   table[(index * entries + base) * 2u + 1u]) /
+          65535.0;
+    high = (double)(((uint32_t)table[(index * entries + base + 1u) * 2u] << 8) |
+                    table[(index * entries + base + 1u) * 2u + 1u]) /
+           65535.0;
+    return low + (high - low) * fraction;
+}
+
+static void qw_pdf_icc_xyz_to_rgb(double x, double y, double z, uint8_t out[3]) {
+    static const double to_srgb[9] = {
+        3.1338561, -1.6168667, -0.4906146,
+        -0.9787684, 1.9161415, 0.0334540,
+        0.0719453, -0.2289914, 1.4052427
+    };
+    out[0] = qw_pdf_lab_srgb(to_srgb[0] * x + to_srgb[1] * y + to_srgb[2] * z);
+    out[1] = qw_pdf_lab_srgb(to_srgb[3] * x + to_srgb[4] * y + to_srgb[5] * z);
+    out[2] = qw_pdf_lab_srgb(to_srgb[6] * x + to_srgb[7] * y + to_srgb[8] * z);
+}
+
+/* CMYK -> PCS XYZ through an A2B0 mft2 lookup, then to sRGB. Returns 0 when
+ * the profile has no usable A2B0 table. */
+static int qw_pdf_icc_convert_cmyk(uint8_t *cmyk, size_t count,
+                                   const uint8_t *profile, size_t size) {
+    size_t offset = 0u;
+    size_t length = 0u;
+    const uint8_t *lut;
+    size_t in_channels;
+    size_t out_channels;
+    size_t grid;
+    size_t in_entries;
+    size_t out_entries;
+    const uint8_t *in_tables;
+    const uint8_t *clut;
+    const uint8_t *out_tables;
+    size_t clut_values;
+    size_t pixel;
+
+    if (!qw_pdf_icc_tag(profile, size, "A2B0", &offset, &length)) {
+        return 0;
+    }
+    lut = profile + offset;
+    if (length < 52u || memcmp(lut, "mft2", 4) != 0) {
+        return 0;
+    }
+    in_channels = lut[8];
+    out_channels = lut[9];
+    grid = lut[10];
+    in_entries = ((size_t)lut[48] << 8) | lut[49];
+    out_entries = ((size_t)lut[50] << 8) | lut[51];
+    if (in_channels != 4u || out_channels != 3u || grid < 2u ||
+        in_entries < 2u || out_entries < 2u) {
+        return 0;
+    }
+    clut_values = grid * grid * grid * grid * 3u;
+    in_tables = lut + 52u;
+    clut = in_tables + in_channels * in_entries * 2u;
+    out_tables = clut + clut_values * 2u;
+    if ((size_t)(out_tables - lut) + out_channels * out_entries * 2u >
+        length) {
+        return 0;
+    }
+    for (pixel = 0u; pixel < count; ++pixel) {
+        double input[4];
+        double base[4];
+        double fraction[4];
+        size_t low_index[4];
+        size_t high_index[4];
+        double xyz[3] = {0.0, 0.0, 0.0};
+        size_t corner;
+        size_t ic;
+        size_t oc;
+        for (ic = 0u; ic < 4u; ++ic) {
+            input[ic] = qw_pdf_icc_table(in_tables, in_entries, ic,
+                                         (double)cmyk[pixel * 4u + ic] /
+                                             255.0);
+            input[ic] *= (double)(grid - 1u);
+            base[ic] = floor(input[ic]);
+            if (base[ic] > (double)(grid - 2u)) {
+                base[ic] = (double)(grid - 2u);
+            }
+            if (base[ic] < 0.0) base[ic] = 0.0;
+            fraction[ic] = input[ic] - base[ic];
+            low_index[ic] = (size_t)base[ic];
+            high_index[ic] = low_index[ic] + 1u;
+        }
+        for (corner = 0u; corner < 16u; ++corner) {
+            size_t index = 0u;
+            double weight = 1.0;
+            for (ic = 0u; ic < 4u; ++ic) {
+                int use_high = (corner >> ic) & 1;
+                size_t coord = use_high ? high_index[ic] : low_index[ic];
+                index = index * grid + coord;
+                weight *= use_high ? fraction[ic] : (1.0 - fraction[ic]);
+            }
+            for (oc = 0u; oc < 3u; ++oc) {
+                size_t pos = index * 3u + oc;
+                uint32_t value =
+                    ((uint32_t)clut[pos * 2u] << 8) | clut[pos * 2u + 1u];
+                xyz[oc] += weight * (double)value / 65535.0;
+            }
+        }
+        for (oc = 0u; oc < 3u; ++oc) {
+            double mapped = qw_pdf_icc_table(out_tables, out_entries, oc,
+                                             xyz[oc]);
+            xyz[oc] = mapped;
+        }
+        qw_pdf_icc_xyz_to_rgb(xyz[0], xyz[1], xyz[2],
+                              cmyk + pixel * 3u);
+    }
+    return 1;
+}
+
 static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
                                          const char *name, QwPdfObj *stream,
                                          QwPdfViewImage *out) {
@@ -1044,6 +1212,27 @@ static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
                 document, qw_pdf_stream_dict_get(document, profile, "N"), 0);
             if (components == 1 || components == 3 || components == 4) {
                 out->color_components = components;
+            }
+            if (components == 4 && out->bits_per_component == 8 &&
+                !out->is_encoded && profile != NULL &&
+                profile->kind == QW_PDF_STREAM && copy != NULL) {
+                QwBuffer cmyk_buffer;
+                QwError cmyk_error;
+                qw_error_clear(&cmyk_error);
+                qw_buffer_init(&cmyk_buffer);
+                if (qw_pdf_stream_decode(document, profile, &cmyk_buffer,
+                                         &cmyk_error) == QW_STATUS_OK &&
+                    qw_pdf_icc_convert_cmyk(
+                        copy, (size_t)out->width * out->height,
+                        cmyk_buffer.data, cmyk_buffer.size)) {
+                    payload_size = (size_t)out->width * out->height * 3u;
+                    out->color_components = 3;
+                    free((void *)out->media_type);
+                    out->media_type = qw_pdf_view_strdup(
+                        "application/octet-stream");
+                    out->is_encoded = 0;
+                }
+                qw_buffer_free(&cmyk_buffer);
             }
             if (components == 3 && out->bits_per_component == 8 &&
                 !out->is_encoded && profile != NULL &&
