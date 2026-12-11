@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.48.0 - 2026-12-11
+
+- ICC A2B0 mBA (lut8Type) for CMYK: optional 256-entry B tables plus an
+  8-bit CLUT, with the same Lab/XYZ PCS handling. Adds an image-icc-mba
+  fixture.
+
+
 ## 0.47.0 - 2026-12-11
 
 - Text runs are ordered within their line by the baseline projection,
