@@ -324,8 +324,11 @@ static void test_image_blobs(void) {
     check(qw_pdf_view_page_images(doc, 0u, &images) == QW_STATUS_OK,
           "raw page images enumerate");
     for (i = 0u; i < images.count; ++i) {
+        /* CalGray with an explicit gamma is converted to RGB, plain gray
+         * samples stay single channel. */
         if (images.items[i].is_encoded == 0 &&
-            images.items[i].color_components == 1) {
+            (images.items[i].color_components == 1 ||
+             images.items[i].color_components == 3)) {
             saw_gray = 1;
         }
     }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.44.0 - 2026-12-11
+
+- CalGray: /WhitePoint and /Gamma are applied; the gray value is CIE
+  luminance Y, X/Z follow the white chromaticity, then D50 normalisation
+  and sRGB encoding. Adds an image-calgray fixture (gamma 0.5 lifts 128
+  to ~219).
+
+
 ## 0.43.0 - 2026-12-11
 
 - ICCBased Lab PCS: profiles whose PCS signature is Lab convert A2B0

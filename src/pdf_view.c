@@ -1131,6 +1131,43 @@ static void qw_pdf_calrgb_convert(uint8_t *samples, size_t count,
     }
 }
 
+
+/* CalGray: linearise with /Gamma, treat Y as luminance and derive X/Z from
+ * the /WhitePoint chromaticity, then normalise onto D50 and encode to sRGB. */
+static void qw_pdf_calgray_convert(const uint8_t *gray, uint8_t *rgb,
+                                   size_t count,
+                                   QwPdfDocument *document, QwPdfObj *dict) {
+    double white[3] = {0.9505, 1.0, 1.089};
+    double gamma = 1.0;
+    QwPdfObj *white_obj = qw_pdf_resolve(
+        document, qw_pdf_dict_get(document, dict, "WhitePoint"));
+    QwPdfObj *gamma_obj = qw_pdf_resolve(
+        document, qw_pdf_dict_get(document, dict, "Gamma"));
+    size_t i;
+
+    if (white_obj != NULL && white_obj->kind == QW_PDF_ARRAY &&
+        white_obj->value.array.count == 3u) {
+        size_t c;
+        for (c = 0u; c < 3u; ++c) {
+            white[c] = qw_pdf_obj_number(
+                document, qw_pdf_array_get(document, white_obj, c), white[c]);
+        }
+    }
+    if (gamma_obj != NULL) {
+        gamma = qw_pdf_obj_number(document, gamma_obj, 1.0);
+        if (gamma <= 0.0) gamma = 1.0;
+    }
+    for (i = 0u; i < count; ++i) {
+        double y = pow((double)gray[i] / 255.0, gamma);
+        double wy = white[1] > 0.0 ? white[1] : 1.0;
+        double xyz[3];
+        xyz[0] = 0.9642 * y / wy;
+        xyz[1] = y / wy;
+        xyz[2] = 0.8249 * y / wy;
+        qw_pdf_icc_xyz_to_rgb(xyz[0], xyz[1], xyz[2], rgb + i * 3u);
+    }
+}
+
 static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
                                          const char *name, QwPdfObj *stream,
                                          QwPdfViewImage *out) {
@@ -1334,6 +1371,30 @@ static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
                 if (palette_from_stream) {
                     qw_buffer_free(&palette_buffer);
                 }
+            }
+        } else if (color_name != NULL && strcmp(color_name, "CalGray") == 0) {
+            QwPdfObj *params = qw_pdf_resolve(
+                document, qw_pdf_array_get(document, space_array, 1u));
+            if (params != NULL && params->kind == QW_PDF_DICT &&
+                qw_pdf_dict_get(document, params, "Gamma") != NULL &&
+                out->width > 0u && out->height > 0u &&
+                out->bits_per_component == 8 && !out->is_encoded) {
+                size_t pixels = (size_t)out->width * out->height;
+                uint8_t *rgb = (uint8_t *)malloc(pixels * 3u);
+                size_t i;
+                if (rgb == NULL) {
+                    free(copy);
+                    return -1;
+                }
+                qw_pdf_calgray_convert(copy, rgb, pixels, document, params);
+                free(copy);
+                copy = rgb;
+                payload_size = pixels * 3u;
+                out->color_components = 3;
+                free((void *)out->media_type);
+                out->media_type = qw_pdf_view_strdup(
+                    "application/octet-stream");
+                out->is_encoded = 0;
             }
         } else if (color_name != NULL && strcmp(color_name, "CalRGB") == 0) {
             QwPdfObj *params = qw_pdf_resolve(
