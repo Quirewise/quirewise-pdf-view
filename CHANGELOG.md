@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.31.2 - 2026-12-11
+
+- R5 text layer coverage: text-lines fixture asserts combined text runs plus
+  per-character quad runs and distinct visual line ids (view test), with raster
+  and render goldens.
+
 ## 0.34.0 - 2026-12-10
 
 - Form XObjects expose their /Group transparency dictionary:

@@ -1181,11 +1181,63 @@ static void test_font_differences(void) {
     qw_pdf_view_close(doc);
 }
 
+
+static void test_text_line_ids(void) {
+    char path[1024];
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewPageText text;
+    size_t text_runs = 0u;
+    size_t quad_runs = 0u;
+    size_t i;
+
+    snprintf(path, sizeof(path), "%s/text-lines.pdf", data_dir());
+    check(qw_pdf_view_open_file(path, NULL, &doc, NULL) == QW_STATUS_OK,
+          "text-lines fixture opens");
+    if (doc == NULL) return;
+    memset(&text, 0, sizeof(text));
+    check(qw_pdf_view_page_text(doc, 0u, &text) == QW_STATUS_OK,
+          "text-lines page text");
+    check(text.run_count >= 4u, "per-character runs are emitted");
+    for (i = 0u; i < text.run_count; ++i) {
+        if (text.runs[i].text != NULL) {
+            ++text_runs;
+        } else {
+            ++quad_runs;
+            check(text.runs[i].bbox.x0 < text.runs[i].bbox.x1 &&
+                      text.runs[i].bbox.y0 < text.runs[i].bbox.y1,
+                  "character quad is non-degenerate");
+        }
+    }
+    check(text_runs == 2u, "two combined text runs");
+    check(quad_runs >= 4u, "each character has a quad run");
+    {
+        size_t first_line = (size_t)-1;
+        size_t second_line = (size_t)-1;
+        for (i = 0u; i < text.run_count; ++i) {
+            if (text.runs[i].text != NULL) {
+                if (first_line == (size_t)-1) {
+                    first_line = text.runs[i].line_id;
+                    check(strcmp(text.runs[i].text, "AB") == 0,
+                          "first line text");
+                } else if (second_line == (size_t)-1) {
+                    second_line = text.runs[i].line_id;
+                    check(strcmp(text.runs[i].text, "CD") == 0,
+                          "second line text");
+                }
+            }
+        }
+        check(first_line != second_line, "lines get distinct ids");
+    }
+    qw_pdf_view_page_text_free(&text);
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
     test_geometry();
     test_rotation();
     test_encryption();
     test_text_layer();
+    test_text_line_ids();
     test_image_blobs();
     test_fonts();
     test_font_differences();
