@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.57.0 - 2026-12-11
+
+- Deterministic mutation fuzz smoke test (pdf_view_fuzz_smoke): 80 runs
+  per seed for text-lines/annot-square/cropbox, driving open, page info,
+  text, char quads, images and annotations. No crashes; opened/rejected
+  counts are printed per seed.
+
+
 ## 0.56.0 - 2026-12-11
 
 - mBA (lut8Type) A curves: the 8-bit input tables are applied before the

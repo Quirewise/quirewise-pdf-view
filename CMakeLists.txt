@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(QuirewisePdfView VERSION 0.56.0 LANGUAGES C)
+project(QuirewisePdfView VERSION 0.57.0 LANGUAGES C)
 
 # Quirewise PDF view: the application-facing handle layer over quirewise-pdf.
 # It owns document lifetime, page geometry, the encryption state machine and the
@@ -112,4 +112,17 @@ if(BUILD_TESTING)
     add_test(NAME quirewise_text_layer_example
         COMMAND quirewise_text_layer_example
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/pdf/text-lines.pdf")
+
+    add_executable(quirewise_pdf_view_fuzz_smoke tests/pdf_view_fuzz_smoke.c)
+    target_compile_features(quirewise_pdf_view_fuzz_smoke PRIVATE c_std_11)
+    target_link_libraries(quirewise_pdf_view_fuzz_smoke PRIVATE Quirewise::PdfView)
+    if(MSVC)
+        target_compile_options(quirewise_pdf_view_fuzz_smoke PRIVATE /W4)
+    else()
+        target_compile_options(quirewise_pdf_view_fuzz_smoke PRIVATE -Wall -Wextra)
+    endif()
+    add_test(NAME quirewise_pdf_view_fuzz_smoke
+        COMMAND quirewise_pdf_view_fuzz_smoke)
+    set_tests_properties(quirewise_pdf_view_fuzz_smoke PROPERTIES
+        ENVIRONMENT "QW_PDF_VIEW_DATA_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/pdf")
 endif()
