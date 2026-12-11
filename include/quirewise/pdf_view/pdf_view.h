@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 /* Bumped only for ABI-incompatible changes to the declarations below. */
-#define QUIREWISE_PDF_VIEW_ABI_VERSION 30u
+#define QUIREWISE_PDF_VIEW_ABI_VERSION 31u
 
 /* Encryption state of an opened document (R7: three states, no ambiguity). */
 typedef enum QwPdfViewLockState {
@@ -112,6 +112,7 @@ typedef struct QwPdfViewImage {
     uint32_t mask_height;
     int has_decode;            /* /Decode present (2 or 6 values) */
     double decode[6];
+    int visible;               /* /OC visibility (1 when absent) */
 } QwPdfViewImage;
 
 typedef struct QwPdfViewPageImages {
@@ -164,6 +165,7 @@ typedef struct QwPdfViewForm {
     int has_group;           /* /Group present */
     int group_isolated;      /* /I */
     int group_knockout;      /* /K */
+    int visible;             /* /OC visibility (1 when absent) */
 } QwPdfViewForm;
 
 typedef struct QwPdfViewPageForms {
@@ -236,6 +238,7 @@ typedef struct QwPdfViewAnnotation {
     QwPdfViewBox appearance_bbox; /* /BBox of the appearance, zeroes if absent */
     int has_matrix;
     QwPdfViewMatrix matrix;   /* /Matrix of the appearance */
+    int visible;              /* /OC visibility (1 when absent) */
 } QwPdfViewAnnotation;
 
 typedef struct QwPdfViewPageAnnotations {

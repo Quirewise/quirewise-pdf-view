@@ -738,6 +738,9 @@ static void qw_pdf_icc_convert_rgb(uint8_t *samples, size_t count,
     }
 }
 
+static int qw_pdf_view_oc_off(QwPdfDocument *document, QwPdfObj *oc,
+                              int *out_visible);
+
 static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
                                          const char *name, QwPdfObj *stream,
                                          QwPdfViewImage *out) {
@@ -1046,6 +1049,11 @@ static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
             out->has_decode = 1;
         }
     }
+    qw_pdf_view_oc_off(document,
+                       qw_pdf_resolve(
+                           document,
+                           qw_pdf_stream_dict_get(document, stream, "OC")),
+                       &out->visible);
     if (out->name == NULL || out->media_type == NULL) {
         free((void *)out->name);
         free((void *)out->media_type);
@@ -1685,6 +1693,12 @@ QwStatus qw_pdf_view_page_forms(const QwPdfViewDoc *doc, size_t index,
             memcpy(copy, buffer.data, buffer.size);
         }
         items[count].name = qw_pdf_view_strdup(entry->key);
+        qw_pdf_view_oc_off(
+            doc->document,
+            qw_pdf_resolve(doc->document,
+                           qw_pdf_stream_dict_get(doc->document, stream,
+                                                  "OC")),
+            &items[count].visible);
         items[count].content = copy;
         items[count].content_size = buffer.size;
         qw_buffer_free(&buffer);
@@ -1859,6 +1873,11 @@ QwStatus qw_pdf_view_page_annotations(const QwPdfViewDoc *doc, size_t index,
             continue;
         }
         memset(item, 0, sizeof(*item));
+        qw_pdf_view_oc_off(
+            doc->document,
+            qw_pdf_resolve(doc->document,
+                           qw_pdf_dict_get(doc->document, annotation, "OC")),
+            &item->visible);
         item->subtype = qw_pdf_view_strdup(qw_pdf_obj_name(
             doc->document, qw_pdf_dict_get(doc->document, annotation,
                                            "Subtype")));
@@ -4995,6 +5014,42 @@ static int qw_pdf_view_obj_in_array(QwPdfDocument *document, QwPdfObj *array,
         }
     }
     return 0;
+}
+
+
+static int qw_pdf_view_oc_off(QwPdfDocument *document, QwPdfObj *oc,
+                              int *out_visible) {
+    QwPdfObj *oc_properties;
+    QwPdfObj *options;
+    if (oc == NULL) {
+        *out_visible = 1;
+        return 1;
+    }
+    oc_properties = qw_pdf_resolve(
+        document,
+        qw_pdf_dict_get(document, document->root, "OCProperties"));
+    options = oc_properties != NULL && oc_properties->kind == QW_PDF_DICT
+                  ? qw_pdf_resolve(
+                        document,
+                        qw_pdf_dict_get(document, oc_properties, "D"))
+                  : NULL;
+    *out_visible = 1;
+    if (options != NULL && options->kind == QW_PDF_DICT) {
+        if (qw_pdf_view_obj_in_array(
+                document,
+                qw_pdf_resolve(document,
+                               qw_pdf_dict_get(document, options, "OFF")),
+                oc)) {
+            *out_visible = 0;
+        } else if (qw_pdf_view_obj_in_array(
+                       document,
+                       qw_pdf_resolve(document,
+                                      qw_pdf_dict_get(document, options, "ON")),
+                       oc)) {
+            *out_visible = 1;
+        }
+    }
+    return 1;
 }
 
 QwStatus qw_pdf_view_oc_visible_in_scope(const QwPdfViewDoc *doc,
