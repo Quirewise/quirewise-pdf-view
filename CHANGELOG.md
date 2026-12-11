@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.56.0 - 2026-12-11
+
+- mBA (lut8Type) A curves: the 8-bit input tables are applied before the
+  CLUT, matching the mAB pipeline. CMYK profiles using lut8Type with
+  input curves no longer fall back to the naive conversion.
+
+
 ## 0.55.0 - 2026-12-11
 
 - ICC RGB profiles with an A2B0 mAB tag now use the full lut16Type

@@ -1744,6 +1744,7 @@ static int qw_pdf_icc_convert_cmyk_mba(uint8_t *cmyk, size_t count,
     uint32_t a_offset;
     const uint8_t *b_table[3] = {NULL, NULL, NULL};
     const uint8_t *m_table[3] = {NULL, NULL, NULL};
+    const uint8_t *a_table[4] = {NULL, NULL, NULL, NULL};
     const uint8_t *clut;
     uint8_t grid[4];
     const uint8_t *values;
@@ -1765,8 +1766,25 @@ static int qw_pdf_icc_convert_cmyk_mba(uint8_t *cmyk, size_t count,
     clut_offset = qw_pdf_icc_cmyk_u32(lut + 24u);
     a_offset = qw_pdf_icc_cmyk_u32(lut + 28u);
     if (in_channels != 4u || out_channels != 3u || clut_offset == 0u ||
-        matrix_offset != 0u || a_offset != 0u) {
+        matrix_offset != 0u) {
         return 0;
+    }
+    if (a_offset != 0u) {
+        size_t c;
+        if ((size_t)a_offset + 4u * 4u > length) {
+            return 0;
+        }
+        for (c = 0u; c < 4u; ++c) {
+            uint32_t table_offset =
+                qw_pdf_icc_cmyk_u32(lut + a_offset + c * 4u);
+            if (table_offset == 0u) {
+                continue;
+            }
+            if ((size_t)table_offset + 256u > length) {
+                return 0;
+            }
+            a_table[c] = lut + table_offset;
+        }
     }
     if (m_offset != 0u) {
         size_t c;
@@ -1829,6 +1847,9 @@ static int qw_pdf_icc_convert_cmyk_mba(uint8_t *cmyk, size_t count,
         size_t oc;
         for (c = 0u; c < 4u; ++c) {
             double sample = (double)cmyk[pixel * 4u + c] / 255.0;
+            if (a_table[c] != NULL) {
+                sample = (double)a_table[c][cmyk[pixel * 4u + c]] / 255.0;
+            }
             {
                 double scaled = sample * (double)(grid[c] - 1u);
                 double base = floor(scaled);
