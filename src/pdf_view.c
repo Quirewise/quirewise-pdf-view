@@ -1008,6 +1008,87 @@ static int qw_pdf_icc_convert_gray(uint8_t *gray, size_t count,
     return 1;
 }
 
+
+static double qw_pdf_cal_component(QwPdfDocument *document, QwPdfObj *dict,
+                                   const char *key, size_t index,
+                                   double fallback) {
+    QwPdfObj *value = qw_pdf_resolve(
+        document, qw_pdf_dict_get(document, dict, key));
+    if (value == NULL) {
+        return fallback;
+    }
+    if (value->kind == QW_PDF_ARRAY) {
+        return qw_pdf_obj_number(
+            document, qw_pdf_array_get(document, value, index), fallback);
+    }
+    return qw_pdf_obj_number(document, value, fallback);
+}
+
+/* CalRGB: linearise each component with /Gamma, apply /Matrix, normalise the
+ * /WhitePoint onto D50 and encode to sRGB. */
+static void qw_pdf_calrgb_convert(uint8_t *samples, size_t count,
+                                  QwPdfDocument *document, QwPdfObj *dict) {
+    double white[3] = {0.9505, 1.0, 1.089};
+    double matrix[9] = {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
+    double gamma[3] = {1.0, 1.0, 1.0};
+    QwPdfObj *white_obj = qw_pdf_resolve(
+        document, qw_pdf_dict_get(document, dict, "WhitePoint"));
+    QwPdfObj *matrix_obj = qw_pdf_resolve(
+        document, qw_pdf_dict_get(document, dict, "Matrix"));
+    QwPdfObj *gamma_obj = qw_pdf_resolve(
+        document, qw_pdf_dict_get(document, dict, "Gamma"));
+    size_t i;
+
+    if (white_obj != NULL && white_obj->kind == QW_PDF_ARRAY &&
+        white_obj->value.array.count == 3u) {
+        size_t c;
+        for (c = 0u; c < 3u; ++c) {
+            white[c] = qw_pdf_obj_number(
+                document, qw_pdf_array_get(document, white_obj, c), white[c]);
+        }
+    }
+    if (matrix_obj != NULL && matrix_obj->kind == QW_PDF_ARRAY &&
+        matrix_obj->value.array.count == 9u) {
+        size_t c;
+        for (c = 0u; c < 9u; ++c) {
+            matrix[c] = qw_pdf_obj_number(
+                document, qw_pdf_array_get(document, matrix_obj, c), 0.0);
+        }
+    }
+    if (gamma_obj != NULL) {
+        if (gamma_obj->kind == QW_PDF_ARRAY &&
+            gamma_obj->value.array.count == 3u) {
+            size_t c;
+            for (c = 0u; c < 3u; ++c) {
+                gamma[c] = qw_pdf_obj_number(
+                    document, qw_pdf_array_get(document, gamma_obj, c), 1.0);
+                if (gamma[c] <= 0.0) gamma[c] = 1.0;
+            }
+        } else {
+            double single = qw_pdf_obj_number(document, gamma_obj, 1.0);
+            if (single <= 0.0) single = 1.0;
+            gamma[0] = gamma[1] = gamma[2] = single;
+        }
+    }
+    for (i = 0u; i < count; ++i) {
+        double linear[3];
+        double xyz[3];
+        size_t c;
+        for (c = 0u; c < 3u; ++c) {
+            linear[c] = pow((double)samples[i * 3u + c] / 255.0, gamma[c]);
+        }
+        for (c = 0u; c < 3u; ++c) {
+            xyz[c] = matrix[c * 3u] * linear[0] +
+                     matrix[c * 3u + 1u] * linear[1] +
+                     matrix[c * 3u + 2u] * linear[2];
+        }
+        xyz[0] *= 0.9642 / (white[0] > 0.0 ? white[0] : 0.9642);
+        xyz[1] *= 1.0 / (white[1] > 0.0 ? white[1] : 1.0);
+        xyz[2] *= 0.8249 / (white[2] > 0.0 ? white[2] : 0.8249);
+        qw_pdf_icc_xyz_to_rgb(xyz[0], xyz[1], xyz[2], samples + i * 3u);
+    }
+}
+
 static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
                                          const char *name, QwPdfObj *stream,
                                          QwPdfViewImage *out) {
@@ -1211,6 +1292,16 @@ static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
                 if (palette_from_stream) {
                     qw_buffer_free(&palette_buffer);
                 }
+            }
+        } else if (color_name != NULL && strcmp(color_name, "CalRGB") == 0) {
+            QwPdfObj *params = qw_pdf_resolve(
+                document, qw_pdf_array_get(document, space_array, 1u));
+            if (params != NULL && params->kind == QW_PDF_DICT &&
+                out->width > 0u && out->height > 0u &&
+                out->bits_per_component == 8 && !out->is_encoded) {
+                size_t count = (size_t)out->width * out->height;
+                qw_pdf_calrgb_convert((uint8_t *)copy, count, document, params);
+                out->color_components = 3;
             }
         } else if (color_name != NULL && strcmp(color_name, "Lab") == 0) {
             QwPdfObj *whitepoint = qw_pdf_resolve(

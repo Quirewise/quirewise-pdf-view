@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.41.0 - 2026-12-11
+
+- CalRGB: /WhitePoint, /Gamma (single or per-channel) and /Matrix are applied, the white point is normalised onto D50 and the result is sRGB encoded. Adds an image-calrgb fixture (red stays red, neutral 128 becomes 188).
+
+
 ## 0.40.0 - 2026-12-11
 
 - ICCBased gray: N=1 kTRC curves (identity, gamma or sampled) are applied and the PCS luminance is sRGB encoded. Adds an image-icc-gray fixture (gray 128 becomes ~187).
