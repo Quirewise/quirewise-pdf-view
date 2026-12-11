@@ -554,6 +554,13 @@ typedef struct QwPdfViewExtGState {
 } QwPdfViewExtGState;
 
 /* Resolves the ExtGState named `name` in the scope's /ExtGState dictionary. */
+/* Optional-content visibility for a /Properties name in `scope`. A group is
+ * visible by default and hidden when listed in /OCProperties /D /OFF. */
+QW_API QwStatus qw_pdf_view_oc_visible_in_scope(const QwPdfViewDoc *doc,
+                                                const QwPdfViewScope *scope,
+                                                const char *property_name,
+                                                int *out_visible);
+
 QW_API QwStatus qw_pdf_view_extgstate_in_scope(
     const QwPdfViewDoc *doc, const QwPdfViewScope *scope, const char *name,
     QwPdfViewExtGState *out_state);

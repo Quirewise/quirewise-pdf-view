@@ -11,6 +11,7 @@
 
 #include <math.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 #define QW_PDF_VIEW_ARENA_BLOCK (64u * 1024u)
@@ -4977,6 +4978,121 @@ QwStatus qw_pdf_view_font_advance(const QwPdfViewDoc *doc, size_t page_index,
     }
     qw_pdf_view_scope_free(scope);
     return QW_STATUS_ERR_UNSUPPORTED;
+}
+
+
+static int qw_pdf_view_obj_in_array(QwPdfDocument *document, QwPdfObj *array,
+                                    QwPdfObj *target) {
+    size_t i;
+    if (array == NULL || array->kind != QW_PDF_ARRAY || target == NULL) {
+        return 0;
+    }
+    for (i = 0u; i < array->value.array.count; ++i) {
+        QwPdfObj *item = qw_pdf_resolve(
+            document, qw_pdf_array_get(document, array, i));
+        if (item == target) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+QwStatus qw_pdf_view_oc_visible_in_scope(const QwPdfViewDoc *doc,
+                                         const QwPdfViewScope *scope,
+                                         const char *property_name,
+                                         int *out_visible) {
+    QwPdfObj *properties;
+    QwPdfObj *oc = NULL;
+    QwPdfObj *oc_properties;
+    QwPdfObj *default_config;
+    size_t i;
+
+    if (doc == NULL || scope == NULL || property_name == NULL ||
+        out_visible == NULL) {
+        return QW_STATUS_ERR_INVALID_ARGUMENT;
+    }
+    *out_visible = 1;
+    properties = qw_pdf_resolve(
+        doc->document,
+        qw_pdf_dict_get(doc->document, scope->resources, "Properties"));
+    if (properties == NULL || properties->kind != QW_PDF_DICT) {
+        return QW_STATUS_OK;
+    }
+    for (i = 0u; i < properties->value.dict.count; ++i) {
+        if (strcmp(properties->value.dict.entries[i].key, property_name) == 0) {
+            oc = qw_pdf_resolve(doc->document,
+                                properties->value.dict.entries[i].value);
+            break;
+        }
+    }
+    if (oc == NULL) {
+        return QW_STATUS_OK;
+    }
+    if (oc->kind == QW_PDF_DICT) {
+        QwPdfObj *members = qw_pdf_resolve(
+            doc->document, qw_pdf_dict_get(doc->document, oc, "OCGs"));
+        if (members != NULL && members->kind == QW_PDF_ARRAY) {
+            /* OC MD: visible if any member is visible (default /Any). */
+            int any_visible = 0;
+            size_t m;
+            for (m = 0u; m < members->value.array.count; ++m) {
+                QwPdfObj *member = qw_pdf_resolve(
+                    doc->document, qw_pdf_array_get(doc->document, members, m));
+                int hidden = 0;
+                oc_properties = qw_pdf_resolve(
+                    doc->document,
+                    qw_pdf_dict_get(doc->document, doc->document->root,
+                                    "OCProperties"));
+                default_config =
+                    oc_properties != NULL
+                        ? qw_pdf_resolve(
+                              doc->document,
+                              qw_pdf_dict_get(doc->document, oc_properties, "D"))
+                        : NULL;
+                if (default_config != NULL &&
+                    default_config->kind == QW_PDF_DICT &&
+                    qw_pdf_view_obj_in_array(
+                        doc->document,
+                        qw_pdf_resolve(doc->document,
+                                       qw_pdf_dict_get(doc->document,
+                                                       default_config, "OFF")),
+                        member)) {
+                    hidden = 1;
+                }
+                if (!hidden) {
+                    any_visible = 1;
+                }
+            }
+            *out_visible = any_visible;
+            return QW_STATUS_OK;
+        }
+    }
+    oc_properties = qw_pdf_resolve(
+        doc->document,
+        qw_pdf_dict_get(doc->document, doc->document->root, "OCProperties"));
+    default_config = oc_properties != NULL && oc_properties->kind == QW_PDF_DICT
+                         ? qw_pdf_resolve(
+                               doc->document,
+                               qw_pdf_dict_get(doc->document, oc_properties, "D"))
+                         : NULL;
+    if (default_config != NULL && default_config->kind == QW_PDF_DICT) {
+        if (qw_pdf_view_obj_in_array(
+                doc->document,
+                qw_pdf_resolve(doc->document,
+                               qw_pdf_dict_get(doc->document, default_config,
+                                               "OFF")),
+                oc)) {
+            *out_visible = 0;
+        } else if (qw_pdf_view_obj_in_array(
+                       doc->document,
+                       qw_pdf_resolve(doc->document,
+                                      qw_pdf_dict_get(doc->document,
+                                                      default_config, "ON")),
+                       oc)) {
+            *out_visible = 1;
+        }
+    }
+    return QW_STATUS_OK;
 }
 
 QwStatus qw_pdf_view_extgstate_in_scope(const QwPdfViewDoc *doc,
