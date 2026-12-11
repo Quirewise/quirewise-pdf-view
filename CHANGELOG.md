@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.52.0 - 2026-12-11
+
+- Runnable text-layer example (examples/text_layer.c) checked by CTest:
+  opens a document, prints the runs of the first page, and asserts bbox
+  ordering plus non-decreasing line ids.
+
+
 ## 0.50.0 - 2026-12-11
 
 - ICC mAB A curves (input curves) are applied before the CLUT; B curves
