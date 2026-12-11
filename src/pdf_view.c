@@ -741,6 +741,41 @@ static void qw_pdf_icc_convert_rgb(uint8_t *samples, size_t count,
 static int qw_pdf_view_oc_off(QwPdfDocument *document, QwPdfObj *oc,
                               int *out_visible);
 
+
+static double qw_pdf_lab_inv(double t) {
+    double t3 = t * t * t;
+    return t3 > 0.008856 ? t3 : (t - 16.0 / 116.0) / 7.787;
+}
+
+static uint8_t qw_pdf_lab_srgb(double linear) {
+    double encoded;
+    if (linear <= 0.0) return 0u;
+    if (linear >= 1.0) return 255u;
+    encoded = linear <= 0.0031308 ? 12.92 * linear
+                                  : 1.055 * pow(linear, 1.0 / 2.4) - 0.055;
+    return (uint8_t)(encoded * 255.0 + 0.5);
+}
+
+static void qw_pdf_lab_to_rgb(double L, double a, double b,
+                              const double white[3], uint8_t out[3]) {
+    double fy = (L + 16.0) / 116.0;
+    double fx = fy + a / 500.0;
+    double fz = fy - b / 200.0;
+    double x = qw_pdf_lab_inv(fx) * 0.9642;
+    double y = (fy * fy * fy > 0.008856
+                    ? fy * fy * fy
+                    : (fy - 16.0 / 116.0) / 7.787);
+    double z = qw_pdf_lab_inv(fz) * 0.8249;
+    static const double to_srgb[9] = {
+        3.1338561, -1.6168667, -0.4906146,
+        -0.9787684, 1.9161415, 0.0334540,
+        0.0719453, -0.2289914, 1.4052427
+    };
+    out[0] = qw_pdf_lab_srgb(to_srgb[0] * x + to_srgb[1] * y + to_srgb[2] * z);
+    out[1] = qw_pdf_lab_srgb(to_srgb[3] * x + to_srgb[4] * y + to_srgb[5] * z);
+    out[2] = qw_pdf_lab_srgb(to_srgb[6] * x + to_srgb[7] * y + to_srgb[8] * z);
+}
+
 static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
                                          const char *name, QwPdfObj *stream,
                                          QwPdfViewImage *out) {
@@ -944,6 +979,62 @@ static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
                 if (palette_from_stream) {
                     qw_buffer_free(&palette_buffer);
                 }
+            }
+        } else if (color_name != NULL && strcmp(color_name, "Lab") == 0) {
+            QwPdfObj *whitepoint = qw_pdf_resolve(
+                document, qw_pdf_array_get(document, space_array, 1u));
+            QwPdfObj *range = qw_pdf_resolve(
+                document, qw_pdf_array_get(document, space_array, 2u));
+            double white[3] = {0.9642, 1.0, 0.8249};
+            double lab_range[4] = {-128.0, 127.0, -128.0, 127.0};
+            if (whitepoint != NULL && whitepoint->kind == QW_PDF_ARRAY &&
+                whitepoint->value.array.count == 3u) {
+                white[0] = qw_pdf_obj_number(
+                    document, qw_pdf_array_get(document, whitepoint, 0u),
+                    white[0]);
+                white[1] = qw_pdf_obj_number(
+                    document, qw_pdf_array_get(document, whitepoint, 1u),
+                    white[1]);
+                white[2] = qw_pdf_obj_number(
+                    document, qw_pdf_array_get(document, whitepoint, 2u),
+                    white[2]);
+            }
+            if (range != NULL && range->kind == QW_PDF_ARRAY &&
+                range->value.array.count == 4u) {
+                size_t r;
+                for (r = 0u; r < 4u; ++r) {
+                    lab_range[r] = qw_pdf_obj_number(
+                        document, qw_pdf_array_get(document, range, r),
+                        lab_range[r]);
+                }
+            }
+            if (out->width > 0u && out->height > 0u &&
+                out->bits_per_component == 8) {
+                size_t count = (size_t)out->width * out->height;
+                uint8_t *rgb = (uint8_t *)malloc(count * 3u);
+                size_t i;
+                if (rgb == NULL) {
+                    free(copy);
+                    return -1;
+                }
+                for (i = 0u; i < count; ++i) {
+                    double l = (double)copy[i * 3u] / 255.0 * 100.0;
+                    double av = lab_range[0] +
+                                (lab_range[1] - lab_range[0]) *
+                                    ((double)copy[i * 3u + 1u] / 255.0);
+                    double bv = lab_range[2] +
+                                (lab_range[3] - lab_range[2]) *
+                                    ((double)copy[i * 3u + 2u] / 255.0);
+                    qw_pdf_lab_to_rgb(l, av, bv, white, rgb + i * 3u);
+                }
+                free(copy);
+                copy = rgb;
+                payload_size = count * 3u;
+                out->color_components = 3;
+                free((void *)out->media_type);
+                out->media_type = qw_pdf_view_strdup(
+                    "application/octet-stream");
+                out->is_encoded = 0;
             }
         } else if (color_name != NULL &&
                    strcmp(color_name, "ICCBased") == 0) {

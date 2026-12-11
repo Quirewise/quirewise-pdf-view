@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.36.0 - 2026-12-11
+
+- Lab colour space: /Lab images are converted to sRGB (white point
+  normalised onto D50, neutral Lab stays neutral). Adds an image-lab
+  fixture; L=50 renders as mid grey, L=100 as white.
+
+
 ## 0.35.0 - 2026-12-11
 
 - R5 character quad API: qw_pdf_view_page_char_quads collects the
