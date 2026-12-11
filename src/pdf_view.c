@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 
+
 #define QW_PDF_VIEW_ARENA_BLOCK (64u * 1024u)
 
 struct QwPdfViewDoc {
@@ -950,6 +951,63 @@ static int qw_pdf_icc_convert_cmyk(uint8_t *cmyk, size_t count,
     return 1;
 }
 
+
+/* Gray ICC profile: kTRC is either identity (count 0), a gamma (count 1) or a
+ * sampled curve. The curve output is PCS luminance, so sRGB encoding is
+ * applied once more. Returns 0 when no usable kTRC is present. */
+static int qw_pdf_icc_convert_gray(uint8_t *gray, size_t count,
+                                   const uint8_t *profile, size_t size) {
+    size_t offset = 0u;
+    size_t length = 0u;
+    const uint8_t *curve;
+    uint32_t entries;
+    double gamma = 1.0;
+    size_t i;
+
+    if (!qw_pdf_icc_tag(profile, size, "kTRC", &offset, &length)) {
+        return 0;
+    }
+    curve = profile + offset;
+    if (length < 12u || memcmp(curve, "curv", 4) != 0) {
+        return 0;
+    }
+    entries = qw_pdf_icc_cmyk_u32(curve + 8u);
+    if (entries == 1u && length >= 14u) {
+        gamma = (double)(((uint32_t)curve[12] << 8) | curve[13]) / 256.0;
+        if (gamma <= 0.0) gamma = 1.0;
+    } else if (entries > 1u && length >= 12u + (size_t)entries * 2u) {
+        /* Sampled curve: used below. */
+    } else if (entries != 0u) {
+        return 0;
+    }
+    for (i = 0u; i < count; ++i) {
+        double t = (double)gray[i] / 255.0;
+        double linear;
+        if (entries == 0u) {
+            linear = t;
+        } else if (entries == 1u) {
+            linear = pow(t, gamma);
+        } else {
+            double position = t * (double)(entries - 1u);
+            size_t base = (size_t)position;
+            double fraction;
+            double low;
+            double high;
+            if (base >= entries - 1u) base = entries - 2u;
+            fraction = position - (double)base;
+            low = (double)(((uint32_t)curve[12u + base * 2u] << 8) |
+                           curve[12u + base * 2u + 1u]) /
+                  65535.0;
+            high = (double)(((uint32_t)curve[12u + (base + 1u) * 2u] << 8) |
+                            curve[12u + (base + 1u) * 2u + 1u]) /
+                   65535.0;
+            linear = low + (high - low) * fraction;
+        }
+        gray[i] = qw_pdf_lab_srgb(linear);
+    }
+    return 1;
+}
+
 static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
                                          const char *name, QwPdfObj *stream,
                                          QwPdfViewImage *out) {
@@ -1218,6 +1276,42 @@ static int qw_pdf_view_image_from_stream(QwPdfDocument *document,
                 document, qw_pdf_stream_dict_get(document, profile, "N"), 0);
             if (components == 1 || components == 3 || components == 4) {
                 out->color_components = components;
+            }
+            if (components == 1 && out->bits_per_component == 8 &&
+                !out->is_encoded && profile != NULL &&
+                profile->kind == QW_PDF_STREAM && copy != NULL) {
+                QwBuffer gray_buffer;
+                QwError gray_error;
+                qw_error_clear(&gray_error);
+                qw_buffer_init(&gray_buffer);
+                if (qw_pdf_stream_decode(document, profile, &gray_buffer,
+                                         &gray_error) == QW_STATUS_OK &&
+                    qw_pdf_icc_convert_gray(
+                        copy, (size_t)out->width * out->height,
+                        gray_buffer.data, gray_buffer.size)) {
+                    size_t pixels = (size_t)out->width * out->height;
+                    uint8_t *rgb = (uint8_t *)malloc(pixels * 3u);
+                    size_t i;
+                    if (rgb == NULL) {
+                        qw_buffer_free(&gray_buffer);
+                        return -1;
+                    }
+                    for (i = 0u; i < pixels; ++i) {
+                        uint8_t value = copy[i];
+                        rgb[i * 3u] = value;
+                        rgb[i * 3u + 1u] = value;
+                        rgb[i * 3u + 2u] = value;
+                    }
+                    free(copy);
+                    copy = rgb;
+                    payload_size = pixels * 3u;
+                    out->color_components = 3;
+                    free((void *)out->media_type);
+                    out->media_type = qw_pdf_view_strdup(
+                        "application/octet-stream");
+                    out->is_encoded = 0;
+                }
+                qw_buffer_free(&gray_buffer);
             }
             if (components == 4 && out->bits_per_component == 8 &&
                 !out->is_encoded && profile != NULL &&

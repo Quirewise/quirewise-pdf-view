@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.40.0 - 2026-12-11
+
+- ICCBased gray: N=1 kTRC curves (identity, gamma or sampled) are applied and the PCS luminance is sRGB encoded. Adds an image-icc-gray fixture (gray 128 becomes ~187).
+
+
 ## 0.39.0 - 2026-12-11
 
 - Rotated text quads: QwPdfViewCharQuad carries four corners following the baseline and up vectors (ABI 33); text runs expose origin and text-space linear part. Adds text-rotated fixture; codes A/B keep a vertical baseline.
