@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.54.0 - 2026-12-11
+
+- The text-layer example now also exercises qw_pdf_view_page_char_quads
+  (safe after the 0.53.0 font-cache fix) and asserts quads are non-empty
+  with finite corners and ordered bounding boxes.
+
+
 ## 0.53.0 - 2026-12-11
 
 - Fix a use-after-free: the PDF extractor cached fonts in the

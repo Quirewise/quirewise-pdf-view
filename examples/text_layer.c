@@ -86,11 +86,28 @@ int main(int argc, char **argv) {
             ++total_runs;
         }
 
+        if (qw_pdf_view_page_char_quads(doc, page, &quads, &quad_count) ==
+            QW_STATUS_OK) {
+            for (i = 0u; i < quad_count; ++i) {
+                const QwPdfViewCharQuad *quad = &quads[i];
+                ok = check(isfinite(quad->corners[0].x) &&
+                           isfinite(quad->corners[0].y),
+                           "quad corners are finite") && ok;
+                ok = check(quad->bbox.x0 <= quad->bbox.x1 &&
+                           quad->bbox.y0 <= quad->bbox.y1,
+                           "quad bbox is ordered") && ok;
+                ++total_quads;
+            }
+            free(quads);
+        }
+        printf("  quads: %zu\n", quad_count);
+
         qw_pdf_view_page_text_free(text);
     }
 
     printf("total: %zu run(s), %zu quad(s)\n", total_runs, total_quads);
     ok = check(total_runs > 0u, "the page layer has text runs") && ok;
+    ok = check(total_quads > 0u, "the page layer has character quads") && ok;
     qw_pdf_view_close(doc);
     if (!ok) {
         return 1;
