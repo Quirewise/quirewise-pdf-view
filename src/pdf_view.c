@@ -545,6 +545,63 @@ QwStatus qw_pdf_view_page_text(QwPdfViewDoc *doc, size_t index,
             }
             run->line_id = line_id;
         }
+        /* Order text runs within each line by their projection along the
+         * baseline direction. Extraction order follows the content stream;
+         * image/placeholder runs keep their slots. */
+        {
+            QwPdfViewRun *sorted = (QwPdfViewRun *)malloc(
+                page_text.run_count * sizeof(QwPdfViewRun));
+            size_t *slots = (size_t *)malloc(page_text.run_count *
+                                             sizeof(size_t));
+            if (sorted != NULL && slots != NULL) {
+                size_t count = 0u;
+                size_t k;
+                int swapped = 1;
+                for (i = 0u; i < page_text.run_count; ++i) {
+                    if (runs[i].text != NULL) {
+                        slots[count] = i;
+                        sorted[count] = runs[i];
+                        ++count;
+                    }
+                }
+                while (swapped) {
+                    swapped = 0;
+                    for (k = 0u; k + 1u < count; ++k) {
+                        double dir_a = sqrt(sorted[k].tm_a * sorted[k].tm_a +
+                                            sorted[k].tm_b * sorted[k].tm_b);
+                        double dir_b = sqrt(sorted[k + 1u].tm_a *
+                                                sorted[k + 1u].tm_a +
+                                            sorted[k + 1u].tm_b *
+                                                sorted[k + 1u].tm_b);
+                        double proj_a;
+                        double proj_b;
+                        int later;
+                        if (dir_a <= 0.0 || dir_b <= 0.0) {
+                            continue;
+                        }
+                        proj_a = (sorted[k].origin_x * sorted[k].tm_a +
+                                  sorted[k].origin_y * sorted[k].tm_b) / dir_a;
+                        proj_b = (sorted[k + 1u].origin_x * sorted[k + 1u].tm_a +
+                                  sorted[k + 1u].origin_y *
+                                      sorted[k + 1u].tm_b) / dir_b;
+                        later = sorted[k].line_id > sorted[k + 1u].line_id ||
+                                (sorted[k].line_id == sorted[k + 1u].line_id &&
+                                 proj_a > proj_b);
+                        if (later) {
+                            QwPdfViewRun tmp = sorted[k];
+                            sorted[k] = sorted[k + 1u];
+                            sorted[k + 1u] = tmp;
+                            swapped = 1;
+                        }
+                    }
+                }
+                for (k = 0u; k < count; ++k) {
+                    runs[slots[k]] = sorted[k];
+                }
+            }
+            free(sorted);
+            free(slots);
+        }
         out_text->runs = runs;
         out_text->run_count = page_text.run_count;
         out_text->reserved = estimate;

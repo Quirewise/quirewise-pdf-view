@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.47.0 - 2026-12-11
+
+- Text runs are ordered within their line by the baseline projection,
+  so rotated lines read in visual order regardless of the content
+  stream order. Adds a text-rotated-order fixture.
+
+
 ## 0.46.0 - 2026-12-11
 
 - ICC A2B0 mAB (lut16Type) for CMYK: B curves plus the CLUT, with the
