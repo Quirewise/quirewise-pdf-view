@@ -1384,13 +1384,47 @@ static void test_reference_count(void) {
     qw_pdf_view_release(NULL);
 }
 
+
+static void test_char_quads_after_text(void) {
+    char path[1024];
+    QwPdfViewDoc *doc = NULL;
+    QwPdfViewPageText first;
+    QwPdfViewPageText second;
+    QwPdfViewCharQuad *quads = NULL;
+    size_t count = 0u;
+
+    snprintf(path, sizeof(path), "%s/text-lines.pdf", data_dir());
+    check(qw_pdf_view_open_file(path, NULL, &doc, NULL) == QW_STATUS_OK,
+          "quads-after-text fixture opens");
+    if (doc == NULL) return;
+    memset(&first, 0, sizeof(first));
+    memset(&second, 0, sizeof(second));
+    check(qw_pdf_view_page_text(doc, 0u, &first) == QW_STATUS_OK,
+          "first page text snapshot");
+    check(qw_pdf_view_page_text(doc, 0u, &second) == QW_STATUS_OK,
+          "second page text snapshot (font cache must not dangle)");
+    check(second.run_count == first.run_count,
+          "second snapshot keeps the run count");
+    qw_pdf_view_page_text_free(&second);
+    check(qw_pdf_view_page_char_quads(doc, 0u, &quads, &count) ==
+              QW_STATUS_OK,
+          "quads after text are collected");
+    check(count == 4u, "quads after text keep four characters");
+    free(quads);
+    qw_pdf_view_page_text_free(&first);
+    qw_pdf_view_close(doc);
+}
+
 int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);
     test_geometry();
     test_rotation();
     test_encryption();
     test_text_layer();
     test_text_line_ids();
     test_char_quads();
+    test_char_quads_after_text();
     test_reference_count();
     test_rotated_char_quads();
     test_rotated_line_ids();

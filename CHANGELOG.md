@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.53.0 - 2026-12-11
+
+- Fix a use-after-free: the PDF extractor cached fonts in the
+  document while the font memory lived in the per-snapshot arena. A
+  second page_text (or page_char_quads after page_text) dereferenced
+  the cleared arena and crashed. The cache is now dropped before the
+  arena is destroyed; two sequential snapshots are covered by tests.
+
+
 ## 0.52.0 - 2026-12-11
 
 - Runnable text-layer example (examples/text_layer.c) checked by CTest:

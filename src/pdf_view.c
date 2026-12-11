@@ -444,7 +444,8 @@ QwStatus qw_pdf_view_page_text(QwPdfViewDoc *doc, size_t index,
                 estimate += source->image_size;
         }
         if (!qw_pdf_view_budget_ok(doc, estimate)) {
-            qw_arena_destroy(arena);
+            qw_pdf_clear_font_cache(doc->document);
+        qw_arena_destroy(arena);
             return QW_STATUS_ERR_RESOURCE_LIMIT;
         }
         runs =
@@ -460,7 +461,8 @@ QwStatus qw_pdf_view_page_text(QwPdfViewDoc *doc, size_t index,
         int have_text_line = 0;
 
         if (runs == NULL) {
-            qw_arena_destroy(arena);
+            qw_pdf_clear_font_cache(doc->document);
+        qw_arena_destroy(arena);
             return QW_STATUS_ERR_OUT_OF_MEMORY;
         }
         for (i = 0u; i < page_text.run_count; ++i) {
@@ -487,7 +489,8 @@ QwStatus qw_pdf_view_page_text(QwPdfViewDoc *doc, size_t index,
                 uint8_t *copy = (uint8_t *)malloc(source->image_size);
                 if (copy == NULL) {
                     qw_pdf_view_free_runs(runs, page_text.run_count);
-                    qw_arena_destroy(arena);
+                    qw_pdf_clear_font_cache(doc->document);
+        qw_arena_destroy(arena);
                     return QW_STATUS_ERR_OUT_OF_MEMORY;
                 }
                 memcpy(copy, source->image_data, source->image_size);
@@ -503,7 +506,8 @@ QwStatus qw_pdf_view_page_text(QwPdfViewDoc *doc, size_t index,
                 (source->image_media_type != NULL &&
                  run->image_media_type == NULL)) {
                 qw_pdf_view_free_runs(runs, page_text.run_count);
-                qw_arena_destroy(arena);
+                qw_pdf_clear_font_cache(doc->document);
+        qw_arena_destroy(arena);
                 return QW_STATUS_ERR_OUT_OF_MEMORY;
             }
 
@@ -628,7 +632,8 @@ QwStatus qw_pdf_view_page_text(QwPdfViewDoc *doc, size_t index,
         out_text->owner = doc;
         qw_pdf_view_budget_charge(doc, estimate);
     }
-    qw_arena_destroy(arena);
+    qw_pdf_clear_font_cache(doc->document);
+        qw_arena_destroy(arena);
     return status;
 }
 
