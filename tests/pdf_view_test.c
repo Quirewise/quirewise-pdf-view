@@ -2,6 +2,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+
 #include "quirewise/pdf_view/pdf_view.h"
 
 static int failures;
@@ -1385,6 +1391,97 @@ static void test_reference_count(void) {
 }
 
 
+typedef struct QwProbeJob {
+    QwPdfViewDoc *doc;
+    int iterations;
+    int ok;
+} QwProbeJob;
+
+static void probe_run(QwProbeJob *job) {
+    int iteration;
+    job->ok = 1;
+    for (iteration = 0; iteration < job->iterations; ++iteration) {
+        QwPdfViewDoc *held = qw_pdf_view_retain(job->doc);
+        size_t pages = qw_pdf_view_page_count(held);
+        size_t page;
+        if (held != job->doc) {
+            job->ok = 0;
+        }
+        for (page = 0u; page < pages; ++page) {
+            QwPdfViewPageInfo info;
+            memset(&info, 0, sizeof(info));
+            info.struct_size = sizeof(info);
+            if (qw_pdf_view_page_info(held, page, &info) != QW_STATUS_OK) {
+                job->ok = 0;
+            }
+        }
+        qw_pdf_view_release(held);
+    }
+}
+
+#if defined(_WIN32)
+static DWORD WINAPI probe_thread(LPVOID argument) {
+    probe_run((QwProbeJob *)argument);
+    return 0;
+}
+#else
+static void *probe_thread(void *argument) {
+    probe_run((QwProbeJob *)argument);
+    return NULL;
+}
+#endif
+
+static void test_reference_count_threads(void) {
+    enum { THREADS = 4, ITERATIONS = 40 };
+    char path[1024];
+    QwPdfViewDoc *doc = NULL;
+    QwProbeJob jobs[THREADS];
+    int index;
+    snprintf(path, sizeof(path), "%s/cropbox.pdf", data_dir());
+    check(qw_pdf_view_open_file(path, NULL, &doc, NULL) == QW_STATUS_OK,
+          "thread refcount fixture opens");
+    if (doc == NULL) return;
+    for (index = 0; index < THREADS; ++index) {
+        jobs[index].doc = doc;
+        jobs[index].iterations = ITERATIONS;
+        jobs[index].ok = 0;
+    }
+#if defined(_WIN32)
+    {
+        HANDLE threads[THREADS];
+        for (index = 0; index < THREADS; ++index) {
+            threads[index] = CreateThread(NULL, 0, probe_thread,
+                                          &jobs[index], 0, NULL);
+            check(threads[index] != NULL, "probe thread starts");
+        }
+        for (index = 0; index < THREADS; ++index) {
+            if (threads[index] != NULL) {
+                (void)WaitForSingleObject(threads[index], INFINITE);
+                CloseHandle(threads[index]);
+            }
+        }
+    }
+#else
+    {
+        pthread_t threads[THREADS];
+        for (index = 0; index < THREADS; ++index) {
+            check(pthread_create(&threads[index], NULL, probe_thread,
+                                 &jobs[index]) == 0,
+                  "probe thread starts");
+        }
+        for (index = 0; index < THREADS; ++index) {
+            (void)pthread_join(threads[index], NULL);
+        }
+    }
+#endif
+    for (index = 0; index < THREADS; ++index) {
+        check(jobs[index].ok, "concurrent retain/query/release succeeds");
+    }
+    check(qw_pdf_view_page_count(doc) == 1u,
+          "handle survives concurrent retain/release");
+    qw_pdf_view_release(doc);
+}
+
 static void test_char_quads_after_text(void) {
     char path[1024];
     QwPdfViewDoc *doc = NULL;
@@ -1449,6 +1546,7 @@ int main(void) {
     test_char_quads_after_text();
     test_image_size_mismatch();
     test_reference_count();
+    test_reference_count_threads();
     test_rotated_char_quads();
     test_rotated_line_ids();
     test_rotated_run_order();

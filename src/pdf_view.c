@@ -10,6 +10,7 @@
 #include "quirewise/pdf/internal/pdf_internal.h"
 
 #include <math.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -26,8 +27,8 @@ struct QwPdfViewDoc {
     QwError error;
     QwLimits limits;
     int repair_level;
-    int refcount;
-    size_t allocated; /* bytes outstanding in caller-owned snapshots */
+    atomic_int refcount;
+    atomic_size_t allocated; /* bytes outstanding in caller-owned snapshots */
 };
 
 static QwStatus qw_pdf_view_parse(QwPdfViewDoc *doc, const char *password) {
@@ -58,16 +59,20 @@ static void qw_pdf_view_destroy(QwPdfViewDoc *doc);
 
 QwPdfViewDoc *qw_pdf_view_retain(QwPdfViewDoc *doc) {
     if (doc != NULL) {
-        ++doc->refcount;
+        (void)atomic_fetch_add_explicit(&doc->refcount, 1,
+                                        memory_order_relaxed);
     }
     return doc;
 }
 
 void qw_pdf_view_release(QwPdfViewDoc *doc) {
+    int previous;
     if (doc == NULL) {
         return;
     }
-    if (--doc->refcount <= 0) {
+    previous = atomic_fetch_sub_explicit(&doc->refcount, 1,
+                                         memory_order_acq_rel);
+    if (previous == 1) {
         qw_pdf_view_destroy(doc);
     }
 }
@@ -87,18 +92,23 @@ static int qw_pdf_view_budget_ok(const QwPdfViewDoc *doc, size_t extra) {
     if (limit == 0u) {
         return 1;
     }
-    return (uint64_t)doc->allocated + (uint64_t)extra <= limit;
+    return (uint64_t)atomic_load_explicit(&doc->allocated,
+                                          memory_order_relaxed) +
+               (uint64_t)extra <=
+           limit;
 }
 
 static void qw_pdf_view_budget_charge(QwPdfViewDoc *doc, size_t bytes) {
-    doc->allocated += bytes;
+    (void)atomic_fetch_add_explicit(&doc->allocated, bytes,
+                                    memory_order_relaxed);
 }
 
 static void qw_pdf_view_budget_release(QwPdfViewDoc *doc, size_t bytes) {
     if (doc == NULL) {
         return;
     }
-    doc->allocated = bytes >= doc->allocated ? 0u : doc->allocated - bytes;
+    (void)atomic_fetch_sub_explicit(&doc->allocated, bytes,
+                                    memory_order_relaxed);
 }
 
 static void qw_pdf_view_record_error(QwPdfViewDoc *doc, QwStatus status,
@@ -129,7 +139,8 @@ static QwStatus qw_pdf_view_open_owned(uint8_t *bytes, size_t size,
         return QW_STATUS_ERR_OUT_OF_MEMORY;
     }
     qw_error_clear(&doc->error);
-    doc->refcount = 1;
+    atomic_init(&doc->refcount, 1);
+    atomic_init(&doc->allocated, 0u);
     qw_limits_init(&doc->limits);
     if (options != NULL) {
         doc->limits = options->limits;

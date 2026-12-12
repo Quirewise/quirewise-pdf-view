@@ -635,8 +635,10 @@ QW_API QwStatus qw_pdf_view_open_file(const char *utf8_path,
  * Reference counting. A document starts with one reference; qw_pdf_view_retain
  * returns the same pointer and qw_pdf_view_release drops one reference. The
  * handle is destroyed when the last reference is released. qw_pdf_view_close
- * is equivalent to qw_pdf_view_release. Release from one thread only (the
- * counter is not atomic); once retained, read-only page queries stay valid.
+ * is equivalent to qw_pdf_view_release. The counter is atomic, so retain and
+ * release may come from different threads; snapshot buffers are charged to an
+ * atomic budget as well, so snapshots may be freed by any thread. Read-only
+ * page queries are safe concurrently once each thread holds a reference.
  * NULL is accepted by both calls.
  */
 QW_API QwPdfViewDoc *qw_pdf_view_retain(QwPdfViewDoc *doc);
